@@ -1282,10 +1282,25 @@ div.option {
   font-size: 1.3125rem;
 }
 
-.pace-text {
-  /* Two lines on small screens, so pointing around never moves the page. */
-  min-height: 3em;
+.pace-readout {
+  /* The readout and its longest wordings share one cell, so it is always as
+     tall as the longest one and pointing around never moves the page. */
+  display: grid;
   margin: 4px 0 10px;
+}
+
+.pace-text,
+.pace-sizer {
+  grid-area: 1 / 1;
+  margin: 0;
+}
+
+.pace-sizer {
+  visibility: hidden;
+}
+
+.pace-sizer::before {
+  content: attr(data-text);
 }
 
 .pace-area {

@@ -79,6 +79,14 @@ export function PaceKeys({
     .join(" ");
   const text =
     selected === null ? summary : describeSecond(points, detail, selected);
+  // The longest things the readout can say hold its height, so moving from
+  // second to second never pushes the page around.
+  const longest = [
+    summary,
+    ...points.map((_, index) => describeSecond(points, detail, index)),
+  ]
+    .sort((a, b) => b.length - a.length)
+    .slice(0, 3);
 
   const secondAt = (event: PointerEvent): number => {
     const bounds = areaRef.current?.getBoundingClientRect();
@@ -116,9 +124,19 @@ export function PaceKeys({
   return (
     <section className="pace" aria-label="Pace">
       <h2>Pace</h2>
-      <p className={selected === null ? "pace-text soft" : "pace-text"}>
-        {text}
-      </p>
+      <div className="pace-readout">
+        <p className={selected === null ? "pace-text soft" : "pace-text"}>
+          {text}
+        </p>
+        {longest.map((line, index) => (
+          <span
+            key={index}
+            className="pace-sizer"
+            data-text={line}
+            aria-hidden="true"
+          />
+        ))}
+      </div>
       <div
         ref={areaRef}
         className="pace-area"
@@ -157,7 +175,10 @@ export function PaceKeys({
           aria-hidden="true"
           viewBox={`0 0 ${String(width)} ${String(HEIGHT)}`}
         >
-          <path className="stems-base" d={`M0 ${String(BASE)}H${String(width)}`} />
+          <path
+            className="stems-base"
+            d={`M0 ${String(BASE)}H${String(width)}`}
+          />
           {best === null ? null : (
             <path
               className="stems-best"
