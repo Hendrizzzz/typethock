@@ -12,13 +12,23 @@ import { createTypingState, typingReducer } from "./reducer";
 import {
   isResultSaveEligible,
   loadTestConfig,
+  loadGuestResults,
   saveGuestResult,
   saveTestConfig,
 } from "./storage";
 import type { ResultSaveStatus, TestConfig } from "./types";
-import { isRetryableApiError, saveAccountResult } from "../../api/client";
+import {
+  isRetryableApiError,
+  loadAccountSummary,
+  saveAccountResult,
+} from "../../api/client";
 import { queueAccountResult } from "../../api/pendingResults";
 import { useAuth } from "../account/auth-context";
+import {
+  compareWithEarlier,
+  compareWithSummary,
+  type RunComparison,
+} from "../history/records";
 
 function newRunId(): string {
   return crypto.randomUUID();
@@ -56,6 +66,7 @@ export function useTypingSession() {
   const [state, dispatch] = useReducer(typingReducer, undefined, makeInitialState);
   const [displayNow, setDisplayNow] = useState(() => performance.now());
   const [saveStatus, setSaveStatus] = useState<ResultSaveStatus>("idle");
+  const [comparison, setComparison] = useState<RunComparison | null>(null);
   const persistedId = useRef<string | null>(null);
   const customText = useRef("");
 
@@ -95,6 +106,7 @@ export function useTypingSession() {
     const run = buildRun(state.config, customText.current);
     persistedId.current = null;
     setSaveStatus("idle");
+    setComparison(null);
     dispatch({
       type: "restart",
       runId: newRunId(),
@@ -114,6 +126,7 @@ export function useTypingSession() {
       saveTestConfig(run.config);
       persistedId.current = null;
       setSaveStatus("idle");
+      setComparison(null);
       dispatch({
         type: "restart",
         runId: newRunId(),
@@ -198,11 +211,28 @@ export function useTypingSession() {
     const persistence =
       accountUser === null
         ? Promise.resolve().then(() => {
+            const earlier = loadGuestResults();
             const saved = saveGuestResult(result);
+            if (saved.ok && persistedId.current === resultId) {
+              setComparison(compareWithEarlier(result, earlier));
+            }
             return saved.ok ? ("saved" as const) : ("unavailable" as const);
           })
         : saveAccountResult(result).then(
-            () => "saved" as const,
+            () => {
+              if (result.contentType === "words") {
+                // A nicety: when the summary is unreachable, say nothing.
+                void loadAccountSummary().then(
+                  (summary) => {
+                    if (persistedId.current === resultId) {
+                      setComparison(compareWithSummary(result, summary));
+                    }
+                  },
+                  () => undefined,
+                );
+              }
+              return "saved" as const;
+            },
             (error: unknown) => {
               if (!isRetryableApiError(error)) {
                 return "unavailable" as const;
@@ -240,6 +270,7 @@ export function useTypingSession() {
     elapsedMs,
     remainingMs,
     saveStatus,
+    comparison,
     insert,
     start,
     backspace,

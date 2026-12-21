@@ -11,17 +11,12 @@ import { validateCustomText } from "./prompt";
 import { primeKeyboardSound, playKeystroke } from "./keyboardSound";
 import type { KeyboardSoundPrefs } from "./storage";
 import {
-  CODE_EXERCISE_COUNT,
   CODE_LANGUAGES,
-  CODE_PATTERN_COUNT,
-  CODE_SCENARIO_COUNT,
-  codeLanguageLabel,
 } from "./codeCorpus";
 import {
   TIME_VALUES,
   WORD_VALUES,
   type CodeLanguage,
-  type ContentType,
   type TestConfig,
   type TestMode,
   type TypingLanguage,
@@ -31,6 +26,8 @@ interface TestControlsProps {
   config: TestConfig;
   disabled: boolean;
   onChange: (next: TestConfig, customText?: string) => void;
+  /** Called when the options panel is dismissed from the keyboard. */
+  onDismissOptions?: () => void;
   firstControlRef?: RefObject<HTMLButtonElement | null>;
   /** Optional keyboard-sound preference state and its persistence sink. */
   sound?: KeyboardSoundPrefs;
@@ -46,8 +43,7 @@ type ControlIconName =
   | "quote"
   | "code"
   | "custom"
-  | "strict"
-  | "thock";
+  | "options";
 
 function ControlIcon({ name }: { name: ControlIconName }) {
   const props = {
@@ -96,29 +92,49 @@ function ControlIcon({ name }: { name: ControlIconName }) {
           <path d="m4 20 1.2-4.2L16 5l3 3L8.2 18.8 4 20z" />
         </svg>
       );
-    case "strict":
+    case "options":
       return (
         <svg {...props}>
-          <path d="M12 3 22 20H2L12 3z" />
-          <path d="M12 10v4" />
-          <path d="M12 17h.01" />
-        </svg>
-      );
-    case "thock":
-      return (
-        <svg {...props}>
-          <path d="M4 10v4h4l5 4V6L8 10H4z" />
-          <path d="M16.5 9.5a3.5 3.5 0 0 1 0 5" />
+          <path d="M4 7h9M19 7h1M4 17h1M11 17h9" />
+          <circle cx="16" cy="7" r="2.5" />
+          <circle cx="8" cy="17" r="2.5" />
         </svg>
       );
   }
 }
 
-function ControlGlyph({ glyph }: { glyph: string }) {
+interface OptionToggleProps {
+  label: string;
+  hint: string;
+  pressed: boolean;
+  disabled?: boolean;
+  onToggle: () => void;
+}
+
+function OptionToggle({
+  label,
+  hint,
+  pressed,
+  disabled = false,
+  onToggle,
+}: OptionToggleProps) {
+  const id = useId();
   return (
-    <span className="control-glyph" aria-hidden="true">
-      {glyph}
-    </span>
+    <button
+      type="button"
+      className="option-toggle"
+      disabled={disabled}
+      aria-pressed={pressed}
+      aria-labelledby={`${id}-label`}
+      aria-describedby={`${id}-hint`}
+      onClick={onToggle}
+    >
+      <span className="option-copy">
+        <span id={`${id}-label`}>{label}</span>
+        <small id={`${id}-hint`}>{hint}</small>
+      </span>
+      <span className="option-switch" aria-hidden="true" />
+    </button>
   );
 }
 
@@ -126,6 +142,7 @@ export function TestControls({
   config,
   disabled,
   onChange,
+  onDismissOptions,
   firstControlRef,
   sound,
   onSoundChange,
@@ -137,6 +154,9 @@ export function TestControls({
   const [editorOpen, setEditorOpen] = useState(false);
   const [customDraft, setCustomDraft] = useState("");
   const [customError, setCustomError] = useState("");
+  const optionsId = useId();
+  const optionsRef = useRef<HTMLDivElement>(null);
+  const [optionsOpen, setOptionsOpen] = useState(false);
   const wordContent = !editorOpen && config.contentType === "words";
   const codeContent = !editorOpen && config.contentType === "code";
   // While the custom editor is open, custom is the active source in the UI;
@@ -155,6 +175,35 @@ export function TestControls({
     onCustomEditorOpenChange?.(editorOpen);
   }, [editorOpen, onCustomEditorOpenChange]);
 
+  useEffect(() => {
+    if (!optionsOpen) return undefined;
+    // Clicking, tabbing, or typing anywhere else puts the panel away.
+    const closeFromOutside = (event: Event) => {
+      if (
+        event.target instanceof Node &&
+        optionsRef.current?.contains(event.target) === false
+      ) {
+        setOptionsOpen(false);
+      }
+    };
+    // Listen ahead of the page: Escape here closes the panel, not the run.
+    const closeWithEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOptionsOpen(false);
+      onDismissOptions?.();
+    };
+    document.addEventListener("keydown", closeWithEscape, true);
+    document.addEventListener("pointerdown", closeFromOutside);
+    document.addEventListener("focusin", closeFromOutside);
+    return () => {
+      document.removeEventListener("keydown", closeWithEscape, true);
+      document.removeEventListener("pointerdown", closeFromOutside);
+      document.removeEventListener("focusin", closeFromOutside);
+    };
+  }, [onDismissOptions, optionsOpen]);
+
   const applyConfig = (next: TestConfig, nextCustomText?: string) => {
     setEditorOpen(false);
     setCustomError("");
@@ -166,20 +215,16 @@ export function TestControls({
   };
 
   const setMode = (mode: TestMode) => {
+    const unchanged = config.contentType === "words" && config.mode === mode;
     applyConfig({
       ...config,
       contentType: "words",
       mode,
-      modeValue: mode === "time" ? 30 : 25,
+      modeValue: unchanged ? config.modeValue : mode === "time" ? 30 : 25,
     });
   };
 
-  const setContent = (contentType: ContentType) => {
-    if (contentType === "custom") {
-      setCustomError("");
-      setEditorOpen(true);
-      return;
-    }
+  const setSource = (contentType: "quote" | "code") => {
     applyConfig({
       ...config,
       contentType,
@@ -190,10 +235,15 @@ export function TestControls({
           : config.mode === "time"
             ? 30
             : 25,
-      punctuation: contentType === "words" && config.punctuation,
-      numbers: contentType === "words" && config.numbers,
+      punctuation: false,
+      numbers: false,
       language: contentType === "quote" ? "en" : config.language,
     });
+  };
+
+  const openEditor = () => {
+    setCustomError("");
+    setEditorOpen(true);
   };
 
   const setLanguage = (language: TypingLanguage) => {
@@ -236,23 +286,70 @@ export function TestControls({
     setCustomError("");
   };
 
+  const hasLanguage =
+    config.contentType === "words" || config.contentType === "custom";
+  // Anything switched on stays readable while the panel is closed.
+  const activeOptions = [
+    hasLanguage && config.language === "es" ? "Spanish" : "",
+    config.contentType === "words" && config.punctuation ? "punctuation" : "",
+    config.contentType === "words" && config.numbers ? "numbers" : "",
+    config.errorPolicy === "strict" ? "strict" : "",
+  ].filter(Boolean);
+
+  const modes: readonly {
+    name: "time" | "words" | "quote" | "code";
+    active: boolean;
+    select: () => void;
+  }[] = [
+    {
+      name: "time",
+      active: wordContent && config.mode === "time",
+      select: () => {
+        setMode("time");
+      },
+    },
+    {
+      name: "words",
+      active: wordContent && config.mode === "words",
+      select: () => {
+        setMode("words");
+      },
+    },
+    {
+      name: "quote",
+      active: !editorOpen && config.contentType === "quote",
+      select: () => {
+        setSource("quote");
+      },
+    },
+    {
+      name: "code",
+      active: codeContent,
+      select: () => {
+        setSource("code");
+      },
+    },
+  ];
+
   return (
-    <div className="test-controls" aria-label="Test configuration">
-      <fieldset className="control-group" data-control-label="source">
-        <legend className="sr-only">Text source</legend>
-        {(["words", "quote", "code"] as const).map((contentType) => (
+    <div className="test-controls" role="group" aria-label="Test configuration">
+      <fieldset className="control-group control-group--modes">
+        <legend className="sr-only">Test type</legend>
+        {modes.map(({ name, active, select }) => (
           <button
             type="button"
-            ref={contentType === "words" ? firstControlRef : undefined}
-            key={contentType}
+            ref={
+              active || (customActive && name === "time")
+                ? firstControlRef
+                : undefined
+            }
+            key={name}
             disabled={disabled}
-            aria-pressed={!editorOpen && config.contentType === contentType}
-            onClick={() => {
-              setContent(contentType);
-            }}
+            aria-pressed={active}
+            onClick={select}
           >
-            <ControlIcon name={contentType} />
-            {contentType}
+            <ControlIcon name={name} />
+            {name}
           </button>
         ))}
         <button
@@ -262,36 +359,16 @@ export function TestControls({
           aria-expanded={editorOpen}
           aria-controls="custom-text-editor"
           aria-pressed={customActive}
-          onClick={() => {
-            setContent("custom");
-          }}
+          onClick={openEditor}
         >
           <ControlIcon name="custom" />
           custom
         </button>
       </fieldset>
 
-      {wordContent ? (
-        <>
-          <span className="control-divider" aria-hidden="true" />
-          <fieldset className="control-group" data-control-label="measure">
-            <legend className="sr-only">Test limit</legend>
-            {(["time", "words"] as const).map((mode) => (
-              <button
-                type="button"
-                key={mode}
-                disabled={disabled}
-                aria-pressed={config.mode === mode}
-                onClick={() => {
-                  setMode(mode);
-                }}
-              >
-                <ControlIcon name={mode} />
-                {mode}
-              </button>
-            ))}
-          </fieldset>
-          <fieldset className="control-group" data-control-label="length">
+      <div className="control-settings">
+        {wordContent ? (
+          <fieldset className="control-group">
             <legend className="sr-only">
               {config.mode === "time" ? "Seconds" : "Word count"}
             </legend>
@@ -309,154 +386,154 @@ export function TestControls({
               </button>
             ))}
           </fieldset>
-        </>
-      ) : null}
+        ) : null}
 
-      {codeContent ? (
-        <>
-          <span className="control-divider" aria-hidden="true" />
-          <label className="code-language-control" data-control-label="language">
-            <span className="sr-only">Code language</span>
-            <select
-              aria-label="Code language"
-              disabled={disabled}
-              value={config.codeLanguage ?? "python3"}
-              onChange={(event) => {
-                setCodeLanguage(event.currentTarget.value as CodeLanguage);
-              }}
-            >
-              {CODE_LANGUAGES.map((language) => (
-                <option key={language.id} value={language.id}>
-                  {language.label}
-                </option>
-              ))}
-            </select>
-            <span className="code-corpus-size">
-              {(CODE_EXERCISE_COUNT / CODE_LANGUAGES.length).toLocaleString(
-                "en-US",
-              )}{" "}
-              {codeLanguageLabel(config.codeLanguage ?? "python3")} drills ·{" "}
-              {CODE_PATTERN_COUNT} concepts · {CODE_SCENARIO_COUNT} contexts
-            </span>
-          </label>
-        </>
-      ) : null}
-
-      {config.contentType === "words" ||
-      config.contentType === "custom" ? (
-        <>
-          <span className="control-divider" aria-hidden="true" />
-          <fieldset className="control-group" data-control-label="language">
-            <legend className="sr-only">Language</legend>
-            {(["en", "es"] as const).map((language) => (
-              <button
-                type="button"
-                key={language}
-                disabled={disabled}
-                aria-label={language === "en" ? "English" : "Spanish"}
-                aria-pressed={config.language === language}
-                onClick={() => {
-                  setLanguage(language);
-                }}
-              >
-                {language}
-              </button>
+        {codeContent ? (
+          <select
+            className="code-language"
+            aria-label="Code language"
+            disabled={disabled}
+            value={config.codeLanguage ?? "python3"}
+            onChange={(event) => {
+              setCodeLanguage(event.currentTarget.value as CodeLanguage);
+            }}
+          >
+            {CODE_LANGUAGES.map((language) => (
+              <option key={language.id} value={language.id}>
+                {language.label}
+              </option>
             ))}
-          </fieldset>
-        </>
-      ) : null}
+          </select>
+        ) : null}
 
-      {wordContent ? (
-        <fieldset className="control-group control-group--modifiers" data-control-label="include">
-          <legend className="sr-only">Word modifiers</legend>
-          <button
-            type="button"
-            disabled={disabled}
-            aria-pressed={config.punctuation}
-            onClick={() => {
-              applyConfig({
-                ...config,
-                punctuation: !config.punctuation,
-              });
-            }}
-          >
-            <ControlGlyph glyph="@" />
-            punctuation
-          </button>
-          <button
-            type="button"
-            disabled={disabled}
-            aria-pressed={config.numbers}
-            onClick={() => {
-              applyConfig({ ...config, numbers: !config.numbers });
-            }}
-          >
-            <ControlGlyph glyph="#" />
-            numbers
-          </button>
-        </fieldset>
-      ) : null}
-
-      <span className="control-divider" aria-hidden="true" />
-      <fieldset className="control-group" data-control-label="errors">
-        <legend className="sr-only">Error behavior</legend>
-        <button
-          type="button"
-          disabled={disabled}
-          aria-pressed={config.errorPolicy === "strict"}
-          onClick={() => {
-            applyConfig({
-              ...config,
-              errorPolicy:
-                config.errorPolicy === "strict" ? "normal" : "strict",
-            });
-          }}
+        <div
+          className="options"
+          ref={optionsRef}
         >
-          <ControlIcon name="strict" />
-          strict
-        </button>
-      </fieldset>
-
-      {sound && onSoundChange ? (
-        <fieldset className="control-group control-group--sound" data-control-label="sound">
-          <legend className="sr-only">Keyboard sound</legend>
           <button
             type="button"
-            // Deliberately usable mid-test: muting never touches test state.
-            aria-pressed={sound.enabled}
-            aria-label={`Thock keyboard sound ${sound.enabled ? "on" : "off"}`}
+            className="options-trigger"
+            // Stays usable mid-test so sound can be muted without restarting.
+            disabled={disabled && sound === undefined}
+            aria-expanded={optionsOpen}
+            aria-controls={optionsOpen ? optionsId : undefined}
             onClick={() => {
-              const next = { ...sound, enabled: !sound.enabled };
-              onSoundChange(next);
-              if (next.enabled) {
-                primeKeyboardSound();
-                playKeystroke("key", next.volume);
-              }
+              setOptionsOpen((open) => !open);
             }}
           >
-            <ControlIcon name="thock" />
-            thock
+            <ControlIcon name="options" />
+            <span>options</span>
+            {activeOptions.length > 0 ? (
+              <span className="options-active">{activeOptions.join(", ")}</span>
+            ) : null}
           </button>
-          {sound.enabled ? (
-            <input
-              type="range"
-              min={0}
-              max={1}
-              step={0.05}
-              value={sound.volume}
-              aria-label="Thock volume"
-              onChange={(event) => {
-                const next = {
-                  ...sound,
-                  volume: Number(event.currentTarget.value),
-                };
-                onSoundChange(next);
-                playKeystroke("key", next.volume);
-              }}
-            />
+
+          {optionsOpen ? (
+            <div
+              id={optionsId}
+              className="options-panel"
+              role="group"
+              aria-label="Options"
+            >
+              {hasLanguage ? (
+                <fieldset className="option-language">
+                  <legend>language</legend>
+                  <div>
+                    {(["en", "es"] as const).map((language) => (
+                      <button
+                        type="button"
+                        key={language}
+                        disabled={disabled}
+                        aria-pressed={config.language === language}
+                        onClick={() => {
+                          setLanguage(language);
+                        }}
+                      >
+                        {language === "en" ? "English" : "Spanish"}
+                      </button>
+                    ))}
+                  </div>
+                </fieldset>
+              ) : null}
+              {wordContent ? (
+                <>
+                  <OptionToggle
+                    label="punctuation"
+                    hint="Adds commas, periods, and capitals"
+                    pressed={config.punctuation}
+                    disabled={disabled}
+                    onToggle={() => {
+                      applyConfig({
+                        ...config,
+                        punctuation: !config.punctuation,
+                      });
+                    }}
+                  />
+                  <OptionToggle
+                    label="numbers"
+                    hint="Mixes in digits"
+                    pressed={config.numbers}
+                    disabled={disabled}
+                    onToggle={() => {
+                      applyConfig({ ...config, numbers: !config.numbers });
+                    }}
+                  />
+                </>
+              ) : null}
+              <OptionToggle
+                label="strict"
+                hint="Text after a mistake stays wrong until you fix it"
+                pressed={config.errorPolicy === "strict"}
+                disabled={disabled}
+                onToggle={() => {
+                  applyConfig({
+                    ...config,
+                    errorPolicy:
+                      config.errorPolicy === "strict" ? "normal" : "strict",
+                  });
+                }}
+              />
+              {sound && onSoundChange ? (
+                <>
+                  <OptionToggle
+                    label="key sounds"
+                    hint="A soft thock on every key"
+                    pressed={sound.enabled}
+                    onToggle={() => {
+                      const next = { ...sound, enabled: !sound.enabled };
+                      onSoundChange(next);
+                      if (next.enabled) {
+                        primeKeyboardSound();
+                        playKeystroke("key", next.volume);
+                      }
+                    }}
+                  />
+                  {sound.enabled ? (
+                    <label className="option-volume">
+                      volume
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        value={sound.volume}
+                        onChange={(event) => {
+                          const next = {
+                            ...sound,
+                            volume: Number(event.currentTarget.value),
+                          };
+                          onSoundChange(next);
+                          playKeystroke("key", next.volume);
+                        }}
+                      />
+                    </label>
+                  ) : null}
+                </>
+              ) : null}
+            </div>
           ) : null}
-        </fieldset>
-      ) : null}
+        </div>
+      </div>
 
       {editorOpen ? (
         <form
@@ -476,17 +553,24 @@ export function TestControls({
               if (customError) setCustomError("");
             }}
           />
-          <div className="custom-editor-meta">
+          <p className="custom-editor-meta">
+            <span>It stays in this tab and is never uploaded.</span>
             <span>{String(customDraft.length)}/2000</span>
-          </div>
+          </p>
           {customError ? (
             <p id={editorErrorId} className="field-error" role="alert">
               {customError}
             </p>
           ) : null}
           <div className="custom-editor-actions">
-            <button type="submit">use text</button>
-            <button type="button" onClick={closeEditor}>
+            <button type="submit" className="button-primary">
+              use text
+            </button>
+            <button
+              type="button"
+              className="button-secondary"
+              onClick={closeEditor}
+            >
               cancel
             </button>
           </div>

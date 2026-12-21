@@ -191,7 +191,7 @@ test.describe("typing behavior parity", () => {
       page.locator(".result-details").getByText("87.5%", { exact: true }),
     ).toBeVisible();
     await expect(
-      page.locator(".result-details").getByText("7/0/0/0", { exact: true }),
+      page.locator(".result-details").getByText("7 correct", { exact: true }),
     ).toBeVisible();
   });
 
@@ -226,7 +226,7 @@ test.describe("typing behavior parity", () => {
       page.locator(".result-details").getByText("83.3%", { exact: true }),
     ).toBeVisible();
     await expect(
-      page.locator(".result-details").getByText("7/0/0/0", { exact: true }),
+      page.locator(".result-details").getByText("7 correct", { exact: true }),
     ).toBeVisible();
   });
 
@@ -344,8 +344,8 @@ test.describe("typing behavior parity", () => {
     await expect(page.getByText("accuracy", { exact: true })).toBeVisible();
     await input.press("Tab");
     const againButton = page.getByRole("button", {
-      name: "again enter",
-      exact: true,
+      // Touch layouts drop the visible key hint.
+      name: /^again( enter)?$/u,
     });
     await expect(againButton).toBeFocused();
     await againButton.press("Enter");

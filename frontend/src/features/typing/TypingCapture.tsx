@@ -74,7 +74,12 @@ export function TypingCapture({
     if (captureRef.current !== null) {
       captureRef.current.value = "";
     }
-    captureRef.current?.focus({ preventScroll: true });
+    // Changing an option starts a new run; leave focus alone while the panel
+    // is open so several can be set in a row. Look for the panel itself, not
+    // focus inside it: Safari does not focus a button when it is clicked.
+    if (document.querySelector(".options-panel") === null) {
+      captureRef.current?.focus({ preventScroll: true });
+    }
   }, [captureRef, onCompositionChange, runId]);
 
   const clearValue = useCallback(

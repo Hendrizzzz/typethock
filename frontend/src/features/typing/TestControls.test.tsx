@@ -29,22 +29,52 @@ describe("TestControls", () => {
       <TestControls config={config} disabled={false} onChange={onChange} />,
     );
 
-    const textSource = screen.getByRole("group", { name: "Text source" });
-    const testLimit = screen.getByRole("group", { name: "Test limit" });
-    expect(textSource).toBeVisible();
+    const testType = screen.getByRole("group", { name: "Test type" });
     expect(
-      within(textSource).getByRole("button", { name: "words" }),
-    ).toBeVisible();
-    expect(
-      within(testLimit).getByRole("button", { name: "words" }),
-    ).toBeVisible();
-    expect(screen.getByRole("group", { name: "Language" })).toBeVisible();
+      within(testType)
+        .getAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual(["time", "words", "quote", "code", "custom"]);
+    expect(screen.getByRole("group", { name: "Word count" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "strict" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "options" }));
+    expect(screen.getByRole("group", { name: "language" })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "strict" }));
 
     expect(onChange).toHaveBeenCalledWith({
       ...config,
       errorPolicy: "strict",
     });
+  });
+
+  it("keeps options open across changes and names the active ones when closed", () => {
+    const onChange = vi.fn();
+    const onDismissOptions = vi.fn();
+    render(
+      <TestControls
+        config={{ ...config, punctuation: true, language: "es" }}
+        disabled={false}
+        onChange={onChange}
+        onDismissOptions={onDismissOptions}
+      />,
+    );
+
+    const trigger = screen.getByRole("button", { name: /^options/u });
+    expect(trigger).toHaveTextContent("Spanish, punctuation");
+    fireEvent.click(trigger);
+    const panel = screen.getByRole("group", { name: "Options" });
+    fireEvent.click(within(panel).getByRole("button", { name: "numbers" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "punctuation" }));
+    expect(onChange).toHaveBeenCalledTimes(2);
+    expect(panel).toBeVisible();
+
+    fireEvent.keyDown(panel, { key: "Escape" });
+    expect(panel).not.toBeInTheDocument();
+    expect(onDismissOptions).toHaveBeenCalledOnce();
+
+    fireEvent.click(trigger);
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole("group", { name: "Options" })).toBeNull();
   });
 
   it("validates, normalizes, and applies tab-local custom text", () => {
@@ -92,13 +122,14 @@ describe("TestControls", () => {
       "Enter at least two words.",
     );
 
-    const textSource = screen.getByRole("group", { name: "Text source" });
-    fireEvent.click(within(textSource).getByRole("button", { name: "words" }));
+    const testType = screen.getByRole("group", { name: "Test type" });
+    fireEvent.click(within(testType).getByRole("button", { name: "words" }));
 
     expect(screen.queryByLabelText("Your practice text")).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "custom" }));
+    fireEvent.click(screen.getByRole("button", { name: "options" }));
     fireEvent.click(screen.getByRole("button", { name: "strict" }));
     expect(screen.queryByLabelText("Your practice text")).not.toBeInTheDocument();
   });
@@ -120,9 +151,6 @@ describe("TestControls", () => {
       />,
     );
 
-    expect(
-      screen.getByText("512 Python 3 drills · 32 concepts · 16 contexts"),
-    ).toBeVisible();
     const language = screen.getByRole("combobox", {
       name: "Code language",
     });

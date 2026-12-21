@@ -584,7 +584,9 @@ export function PaceChart({ buckets }: PaceChartProps) {
           <span className="pace-legend__wpm">wpm</span>
           <span className="pace-legend__raw">raw</span>
           <span className="pace-legend__burst">burst</span>
-          <span className="pace-legend__errors">× errors</span>
+          {maximumErrors > 0 ? (
+            <span className="pace-legend__errors">× errors</span>
+          ) : null}
         </figcaption>
       </figure>
       {activePoint === undefined

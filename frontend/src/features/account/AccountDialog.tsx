@@ -147,7 +147,6 @@ export function AccountDialog({ open, onClose }: AccountDialogProps) {
     >
       <div className="dialog-heading">
         <div>
-          <p className="eyebrow">private workspace</p>
           <h2 id="account-title">
             {auth.user === null ? "Account" : auth.user.username}
           </h2>

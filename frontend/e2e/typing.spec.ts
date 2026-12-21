@@ -33,7 +33,7 @@ test("serves the expected source build", async ({ page }) => {
 
 async function chooseTenWords(page: Page): Promise<string[]> {
   await page
-    .getByRole("group", { name: "Test limit" })
+    .getByRole("group", { name: "Test type" })
     .getByRole("button", { name: "words", exact: true })
     .click();
   await page.getByRole("button", { name: "10", exact: true }).click();
@@ -106,7 +106,7 @@ test.describe("guest typing", () => {
     await page.getByRole("button", { name: "change test" }).press("Enter");
     await expect(
       page
-        .getByRole("group", { name: "Text source" })
+        .getByRole("group", { name: "Test type" })
         .getByRole("button", { name: "words", exact: true }),
     ).toBeFocused();
 
@@ -122,14 +122,14 @@ test.describe("guest typing", () => {
       name: "Guest typing results, newest first",
     });
     await expect(
-      historyTable.getByRole("cell", { name: "words \u00b7 10", exact: true }),
+      historyTable.getByRole("cell", { name: "10 words", exact: true }),
     ).toBeVisible();
-    const mobileTestLabel = historyTable
+    const mobileAccuracyLabel = historyTable
       .locator(".mobile-cell-label")
-      .filter({ hasText: "Test" });
-    await expect(mobileTestLabel).toHaveAttribute("aria-hidden", "true");
+      .filter({ hasText: "Accuracy" });
+    await expect(mobileAccuracyLabel).toHaveAttribute("aria-hidden", "true");
     if ((page.viewportSize()?.width ?? Number.POSITIVE_INFINITY) <= 760) {
-      await expect(mobileTestLabel).toBeVisible();
+      await expect(mobileAccuracyLabel).toBeVisible();
     }
     await page.reload();
     const reloadedTable = page.getByRole("table", {
@@ -137,7 +137,7 @@ test.describe("guest typing", () => {
     });
     await expect(
       reloadedTable.getByRole("cell", {
-        name: "words \u00b7 10",
+        name: "10 words",
         exact: true,
       }),
     ).toBeVisible();
@@ -146,13 +146,13 @@ test.describe("guest typing", () => {
     await page.getByRole("textbox", { name: "Typing input" }).press("x");
     await expect(
       page
-        .getByRole("group", { name: "Test limit" })
+        .getByRole("group", { name: "Test type" })
         .getByRole("button", { name: "words", exact: true }),
     ).toBeDisabled();
     await page.getByRole("textbox", { name: "Typing input" }).press("Escape");
     await expect(
       page
-        .getByRole("group", { name: "Test limit" })
+        .getByRole("group", { name: "Test type" })
         .getByRole("button", { name: "words", exact: true }),
     ).toBeEnabled();
     await expect(page.getByText(/Current word: .* Word 1 of 10\./)).toBeVisible();
@@ -192,6 +192,71 @@ test.describe("guest typing", () => {
     await expect(page.getByText(/No saved runs yet\./)).toBeVisible();
   });
 
+  test("lets several options change in a row, then hands focus back to typing", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    const input = page.getByRole("textbox", { name: "Typing input" });
+    await expect(input).toBeFocused();
+    const trigger = page.getByRole("button", { name: /^options/u });
+    await trigger.click();
+    const panel = page.getByRole("group", { name: "Options", exact: true });
+    await panel.getByRole("button", { name: "punctuation" }).click();
+    await panel.getByRole("button", { name: "numbers" }).click();
+    await expect(panel).toBeVisible();
+    const accessibility = await new AxeBuilder({ page }).analyze();
+    expect(accessibility.violations).toEqual([]);
+
+    await page.keyboard.press("Escape");
+    await expect(panel).toHaveCount(0);
+    await expect(input).toBeFocused();
+    await expect(trigger).toContainText("punctuation, numbers");
+  });
+
+  test("dims the controls while typing even under a resting pointer", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    const controls = page.getByRole("group", { name: "Test configuration" });
+    await page.getByRole("button", { name: "15", exact: true }).click();
+    const input = page.getByRole("textbox", { name: "Typing input" });
+    await expect(input).toBeFocused();
+    await page.keyboard.press("a");
+    await expect(controls).toHaveCSS("opacity", "0");
+  });
+
+  test("offers a way back to typing when focus is lost", async ({ page }) => {
+    await page.goto("/");
+    const input = page.getByRole("textbox", { name: "Typing input" });
+    await expect(input).toBeFocused();
+    const hint = page.locator(".focus-hint");
+    await expect(hint).toHaveCount(0);
+    await input.blur();
+    await expect(hint).toBeVisible();
+    await page.locator(".prompt-window").click();
+    await expect(input).toBeFocused();
+    await expect(hint).toHaveCount(0);
+  });
+
+  test("compares each run with the best run of the same test", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await completeTenWords(page, 60);
+    const message = page.locator(".result-message");
+    await expect(message).toContainText("First run of this test.");
+    await page.keyboard.press("Enter");
+    const words = await readPromptTargets(page);
+    await page
+      .getByRole("textbox", { name: "Typing input" })
+      .pressSequentially(words.join(" "), { delay: 200 });
+    await expect(message).toContainText(/below your best of \d+/u);
+
+    await page.getByRole("link", { name: "history" }).click();
+    await expect(page.getByText(/^2 tests today/u)).toBeVisible();
+    await expect(page.getByText("Your speed, last 2 runs of 10 words")).toBeVisible();
+  });
+
   test("restarts with Enter after inspecting the completed chart", async ({
     page,
   }) => {
@@ -227,7 +292,7 @@ test.describe("guest typing", () => {
         }
         await page.goto("/");
         await page.evaluate(() => document.fonts.ready);
-        const source = page.getByRole("group", { name: "Text source" });
+        const source = page.getByRole("group", { name: "Test type" });
         const firstCharacterTop = async () => {
           const bounds = await page
             .locator('[data-prompt-index="0"] .prompt-character')
@@ -275,9 +340,10 @@ test.describe("guest typing", () => {
 
     await page.getByRole("button", { name: "change test" }).click();
     await page
-      .getByRole("group", { name: "Text source" })
+      .getByRole("group", { name: "Test type" })
       .getByRole("button", { name: "words", exact: true })
       .click();
+    await page.getByRole("button", { name: "options" }).click();
     await page.getByRole("button", { name: "Spanish" }).click();
     await page.getByRole("button", { name: "custom", exact: true }).click();
     await page.getByRole("button", { name: "use text" }).click();
@@ -285,7 +351,7 @@ test.describe("guest typing", () => {
       "Enter at least two words.",
     );
     await page
-      .getByRole("group", { name: "Text source" })
+      .getByRole("group", { name: "Test type" })
       .getByRole("button", { name: "words", exact: true })
       .click();
     await expect(page.getByLabel("Your practice text")).toHaveCount(0);
@@ -316,10 +382,11 @@ test.describe("guest typing", () => {
 
     await page.getByRole("button", { name: "change test" }).click();
     await page
-      .getByRole("group", { name: "Text source" })
+      .getByRole("group", { name: "Test type" })
       .getByRole("button", { name: "words", exact: true })
       .click();
     await page.getByRole("button", { name: "10", exact: true }).click();
+    await page.getByRole("button", { name: /^options/u }).click();
     await page.getByRole("button", { name: "strict", exact: true }).click();
     const [firstTarget, secondTarget, thirdTarget] = (
       await readPromptTargets(page)
@@ -462,7 +529,7 @@ test.describe("guest typing", () => {
     await expect(page.getByRole("button", { name: /Theme: tide/ })).toBeVisible();
   });
 
-  test("keeps prompt type fixed and wraps it across the viewport matrix", async ({
+  test("keeps prompt type at one size per layout and wraps it across the viewport matrix", async ({
     page,
   }) => {
     const viewports = [
@@ -518,11 +585,13 @@ test.describe("guest typing", () => {
         const stageMainRect = stageMain.getBoundingClientRect();
         const promptRect = prompt.getBoundingClientRect();
         return {
-          viewportWidth: window.innerWidth,
+          // The body excludes the scrollbar slot the page always reserves.
+          viewportWidth: document.body.getBoundingClientRect().width,
           documentWidth: document.documentElement.scrollWidth,
           frameWidth: frameRect.width,
           frameLeft: frameRect.left,
-          frameRight: window.innerWidth - frameRect.right,
+          frameRight:
+            document.body.getBoundingClientRect().right - frameRect.right,
           promptFontSize: getComputedStyle(prompt).fontSize,
           promptLeft: promptRect.left,
           promptRight: promptRect.right,
@@ -544,7 +613,9 @@ test.describe("guest typing", () => {
       });
 
       expect(layout.documentWidth).toBe(layout.viewportWidth);
-      expect(layout.promptFontSize).toBe("32px");
+      expect(layout.promptFontSize).toBe(
+        viewport.width <= 640 ? "26px" : "32px",
+      );
       expect(layout.wordsInBounds).toBe(true);
       expect(layout.wordRows).toBeGreaterThanOrEqual(2);
       expect(
@@ -565,15 +636,12 @@ test.describe("guest typing", () => {
   }) => {
     await page.goto("/");
     await page
-      .getByRole("group", { name: "Text source" })
+      .getByRole("group", { name: "Test type" })
       .getByRole("button", { name: "code", exact: true })
       .click();
 
     const language = page.getByRole("combobox", { name: "Code language" });
     await expect(language).toHaveValue("python3");
-    await expect(
-      page.getByText("512 Python 3 drills · 32 concepts · 16 contexts"),
-    ).toBeVisible();
     await expect(page.locator(".code-prompt-intro h2")).not.toBeEmpty();
     await expect(page.locator(".code-learning-notes > p")).not.toBeEmpty();
     await expect(page.locator(".code-learning-notes > small")).toContainText(
@@ -765,7 +833,7 @@ test.describe("guest typing", () => {
     await page.setViewportSize({ width: 1920, height: 1080 });
     await page.goto("/");
     await page
-      .getByRole("group", { name: "Text source" })
+      .getByRole("group", { name: "Test type" })
       .getByRole("button", { name: "code", exact: true })
       .click();
     await page
@@ -851,7 +919,7 @@ test.describe("guest typing", () => {
     await page.getByRole("link", { name: "history" }).click();
     await expect(
       page.locator(".history-table tbody tr").first().locator("td").nth(1),
-    ).toContainText(`${String(lines.length)} lines · code · Python 3`);
+    ).toContainText(`Python 3 · ${String(lines.length)} lines`);
   });
 
   test("keeps keyboard focus, repeated correction, and paste handling predictable", async ({
@@ -859,7 +927,7 @@ test.describe("guest typing", () => {
   }) => {
     await page.goto("/");
     await page
-      .getByRole("group", { name: "Test limit" })
+      .getByRole("group", { name: "Test type" })
       .getByRole("button", { name: "words", exact: true })
       .click();
     const prompt = page.getByRole("button", { name: "Focus typing input" });
@@ -1011,7 +1079,8 @@ test.describe("guest typing", () => {
       });
 
     expect(before).not.toBeNull();
-    expect(glyphWidthSpread).toBeGreaterThan(2);
+    // The prompt face is monospaced, so every glyph advances equally.
+    expect(glyphWidthSpread).toBeLessThan(1);
     await input.pressSequentially(wrongGlyph.repeat(targetCharacters.length), {
       delay: 1,
     });
@@ -1202,7 +1271,7 @@ test.describe("guest typing", () => {
   }) => {
     await page.goto("/");
     await page
-      .getByRole("group", { name: "Test limit" })
+      .getByRole("group", { name: "Test type" })
       .getByRole("button", { name: "words", exact: true })
       .click();
     await page.getByRole("button", { name: "10", exact: true }).click();
@@ -1368,6 +1437,7 @@ test.describe("guest typing", () => {
     });
 
     await page.goto("/history");
+    await page.getByText(/^Best run:/u).click();
     await expect(
       page.locator(".pace-y-tick").filter({ hasText: /^500$/ }),
     ).toHaveCount(0);
@@ -1441,6 +1511,7 @@ test.describe("guest typing", () => {
     });
 
     await page.goto("/history");
+    await page.getByText(/^Best run:/u).click();
     await expect(
       page.getByLabel(
         "average raw pace 6000 words per minute; peak burst 6000 words per minute",
@@ -1484,7 +1555,7 @@ test.describe("guest typing", () => {
 
     await page.goto("/");
     await page
-      .getByRole("group", { name: "Test limit" })
+      .getByRole("group", { name: "Test type" })
       .getByRole("button", { name: "words", exact: true })
       .click();
     await page.getByRole("button", { name: "10", exact: true }).click();
@@ -1671,7 +1742,7 @@ test.describe("guest typing", () => {
     await input.press(words[0]?.[0] ?? "a");
     await expect(
       page
-        .getByRole("group", { name: "Test limit" })
+        .getByRole("group", { name: "Test type" })
         .getByRole("button", { name: "words", exact: true }),
     ).toBeDisabled();
 
@@ -1693,7 +1764,7 @@ test.describe("guest typing", () => {
 
     await expect(
       page
-        .getByRole("group", { name: "Test limit" })
+        .getByRole("group", { name: "Test type" })
         .getByRole("button", { name: "words", exact: true }),
     ).toBeDisabled();
     await expect(page.locator(".prompt-character.is-correct")).toHaveCount(1);
@@ -1972,9 +2043,6 @@ test("keeps a signed-in pending result visible when sync is unavailable", async 
 
   await page.goto("/history");
   await expect(page.getByText("sync pending", { exact: true })).toBeVisible();
-  await expect(
-    page.getByRole("heading", { name: "Personal records" }),
-  ).toBeVisible();
   await expect(page.getByText("Server history could not be loaded.")).toBeVisible();
 });
 
@@ -2028,10 +2096,6 @@ test("account result, export, logout, and deletion lifecycle", async ({ page }) 
   await expect(page.getByText("saved", { exact: true })).toBeVisible();
   await page.getByRole("link", { name: "history" }).click();
   await expect(page.getByRole("table")).toBeVisible();
-  await expect(
-    page.getByRole("heading", { name: "Personal records" }),
-  ).toBeVisible();
-  await expect(page.locator(".personal-records li")).toHaveCount(1);
 
   await page.getByRole("button", { name: username }).click();
   const signedInDialog = page.getByRole("dialog");

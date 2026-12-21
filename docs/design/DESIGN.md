@@ -1,7 +1,7 @@
 # TypeThock design direction
 
-Status: approved direction for initial implementation
-Last updated: 2026-07-26
+Status: current
+Last updated: 2026-12-22
 
 ## Concept: a quiet editorial instrument
 
@@ -11,9 +11,9 @@ The composition is deliberately sparse but not generic:
 
 - asymmetrical header with a small serif wordmark and practical controls;
 - type area spanning the useful viewport rather than living in a card;
-- hairline rules and tab-like text controls instead of pills;
+- one compact control bar: test type, length, and a single options panel;
 - one warm accent, used mainly for caret/focus/current selection;
-- results arranged like a compact editorial proof sheet, not metric cards;
+- results that lead with speed and how it compares with the personal best, not metric cards;
 - no gradients, glass, drop-shadow stacks, marketing hero, icon grid, or decorative dashboard.
 
 ## Typography
@@ -22,18 +22,17 @@ Fonts are self-hosted through pinned packages; the app makes no font CDN request
 
 | Role | Face | Use |
 | --- | --- | --- |
-| Wordmark and result emphasis | Newsreader Variable | restrained serif character; occasional italic, never body copy |
-| UI, prompt, labels, numeric data | Recursive Variable | highly legible variable mono/sans system with a recognisable voice |
-| Fallback | `ui-monospace`, `SFMono-Regular`, `Consolas`, monospace | deterministic fallback |
+| Wordmark | Newsreader Variable | the only serif on the page |
+| UI, labels, and results | Public Sans Variable | plain, legible interface text |
+| Prompt, code, and live progress | Roboto Mono Variable | equal glyph widths keep the words still |
 
 Type rules:
 
-- Prompt: `clamp(1.55rem, 2.3vw, 2.35rem)`, line-height 1.55, mono axis, normal weight.
-- Primary result: `clamp(4.5rem, 13vw, 10rem)`, line-height 0.82, tabular numbers.
-- UI/body: 0.875–1rem, line-height 1.45.
-- Labels: 0.7–0.75rem, uppercase only for short metadata, letter spacing 0.08em.
-- Wordmark: 1.35rem Newsreader italic; it is never expanded into a large hero heading.
-- Text measure: prompt approximately 34–52 monospace characters per visual line depending on viewport.
+- Prompt: 2rem, or 1.625rem up to 640px wide; weight 400; line-height 1.6; exactly three lines.
+- Code: 1rem, line-height 1.75.
+- Primary result: `clamp(5rem, 12vw, 7.5rem)`, weight 700, tabular numbers.
+- UI/body: 0.875–1.125rem. Nothing readable goes below 0.8125rem, except key hints at 0.75rem.
+- Labels are lower case and sit next to the value they describe.
 
 ## Token plan
 
@@ -60,7 +59,7 @@ Every theme must pass WCAG AA for normal UI text. The concrete `--muted` values 
 - Content width: `min(100%, 92rem)`; prompt width is separately capped by readable character measure.
 - Vertical test position: around 42% of viewport height on desktop, naturally flowing on short/mobile screens.
 - Borders: 1px semantic faint color.
-- Radius: 2px controls, 4px dialogs; no fully rounded pills.
+- Radius: 6–10px controls and code panel, 12px panels and dialogs; only switches are fully round.
 - Shadows: none on ordinary surfaces; dialogs use a single subtle 0 18px 60px shadow.
 
 ### Motion
@@ -77,15 +76,15 @@ Every theme must pass WCAG AA for normal UI text. The concrete `--muted` values 
 ### Test route
 
 1. Header: wordmark left; history, theme, and account actions right.
-2. Mode rail: inline text controls above the prompt. It wraps intentionally on mobile and is disabled/dimmed while running.
-3. Status line: mode-aware time/progress at left and save/account state at right. It reserves height to avoid layout shift.
+2. Control bar: time, words, quote, code, and custom are one choice, followed by length (or code language). Everything set once and left alone (language, punctuation, numbers, strict, key sounds) lives in the options panel. The options button names whatever is switched on, so no setting is hidden while it affects the test.
+3. Status line: progress, plus "start typing to begin" until the first key.
 4. Prompt field: dominant element, no bounding card. Only the current three-to-five lines remain in the strongest visual plane.
-5. Shortcut footer: small, low-contrast key hints; hidden when the mobile keyboard makes them irrelevant.
+5. Restart: one centred button under the words that shows its own shortcut. The shortcut is hidden on touch devices.
 
 ### Completion route/state
 
-- Large WPM figure occupies the left column.
-- Accuracy, raw WPM, consistency, time, and character counts align to one baseline in the right column.
+- Large WPM figure first, then one sentence comparing it with the best run of exactly the same test. Quotes, code, and custom text are never ranked because their length and difficulty vary.
+- Accuracy, raw speed, consistency, time, and characters follow in one row. Character counts are spelled out ("50 correct, 2 wrong"), never coded.
 - Pace chart runs as a restrained plotting surface below, with up to five
   conventional raw-WPM intervals and compact elapsed-time ticks. A
   shape-preserving monotone curve connects measured samples without inventing
@@ -94,14 +93,15 @@ Every theme must pass WCAG AA for normal UI text. The concrete `--muted` values 
   transparent native range control exposes the same values to arrow-key and
   assistive-technology users. Interaction guidance is screen-reader-only
   rather than visible chart furniture.
-- Primary actions are plain underlined text buttons: `again` and `change test`.
+- `again` is the one filled button; `change test` is the quiet one beside it.
 - Save status is adjacent to metadata and never blocks restarting.
 
 ### History route
 
-- A record strip is a typographic row, not a set of cards.
+- Opens with today's tests, practice time, and the current run of days.
+- Four totals, then one line of speed over the last 30 runs of the most practised test. Different tests are never mixed in one line.
+- The pace chart of the best run is behind a disclosure.
 - Results are a semantic table on wider screens and labelled rows on mobile.
-- Filters use the same mode rail language.
 - Empty state: “No saved runs yet. Finish a test and it will appear here.”
 - Backend failure preserves locally available history and clearly labels account history as unavailable.
 
@@ -116,7 +116,8 @@ Every theme must pass WCAG AA for normal UI text. The concrete `--muted` values 
 | State | Visible behavior |
 | --- | --- |
 | Initial | Prompt ready, first character/caret accented, controls enabled, concise focus hint |
-| Active | Navigation/controls subdued, progress strong enough to scan, caret no longer blinks |
+| Active | Navigation and controls fade out entirely; moving the pointer or tabbing out restores them. Progress and words stay |
+| Focus lost | Prompt dims and says how to resume typing |
 | Character error | Intended target glyph remains in place and changes to the error color; the incorrect key is not rendered |
 | Extra characters | Red underlined glyphs extend the active word in flow; following words shift or wrap rather than being painted over |
 | Completion | Immutable score sheet and immediate restart affordance |
@@ -129,7 +130,7 @@ Every theme must pass WCAG AA for normal UI text. The concrete `--muted` values 
 
 ## Responsive rules
 
-- 1920×1080 / 1536×864 / 1440×900: prompt uses 8–10 grid columns and sits slightly left of center.
+- 1920×1080 / 1536×864 / 1440×900: content is capped at 84rem and centred; the first word keeps the same height in every test type.
 - 1365×768: reduce vertical whitespace before reducing prompt size.
 - 1024×768: history table remains; result columns tighten.
 - 390×844: header actions use concise text, mode controls become two rows, prompt gets full width, result metrics form a two-column definition list.

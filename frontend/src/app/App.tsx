@@ -21,6 +21,27 @@ import { TypingPage } from "../features/typing/TypingPage";
 
 const THEMES: readonly ThemeName[] = ["paper", "nocturne", "tide"];
 
+/** Sun for the light theme, moon for the darkest, half disc for the softer dark. */
+function ThemeIcon({ theme }: { theme: ThemeName }) {
+  return (
+    <svg className="icon" aria-hidden="true" viewBox="0 0 24 24">
+      {theme === "paper" ? (
+        <>
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4" />
+        </>
+      ) : theme === "nocturne" ? (
+        <path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z" />
+      ) : (
+        <>
+          <circle cx="12" cy="12" r="8.5" />
+          <path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" />
+        </>
+      )}
+    </svg>
+  );
+}
+
 function AppFrame() {
   const [theme, setTheme] = useState<ThemeName>(loadTheme);
   const [accountOpen, setAccountOpen] = useState(false);
@@ -56,8 +77,10 @@ function AppFrame() {
             className="theme-trigger"
             onClick={cycleTheme}
             aria-label={`Theme: ${theme}. Change theme.`}
+            title={`Theme: ${theme}. Click to change.`}
           >
-            {theme}
+            <ThemeIcon theme={theme} />
+            <span className="sr-only">{theme}</span>
           </button>
           <button
             type="button"
@@ -84,19 +107,6 @@ function AppFrame() {
         <Route path="/history" element={<HistoryPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
-      <footer className="site-footer">
-        <div className="footer-hints" aria-hidden="true">
-          <span className="footer-hint">
-            <kbd>tab</kbd>
-            <kbd>enter</kbd>
-            restart
-          </span>
-          <span className="footer-hint">
-            <kbd>esc</kbd>
-            restart
-          </span>
-        </div>
-      </footer>
       <AccountDialog open={accountOpen} onClose={() => setAccountOpen(false)} />
     </div>
   );

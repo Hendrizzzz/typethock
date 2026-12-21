@@ -41,6 +41,7 @@ export function TypingPage() {
     state,
     remainingMs,
     saveStatus,
+    comparison,
     insert,
     start,
     backspace,
@@ -62,8 +63,12 @@ export function TypingPage() {
     setSound(next);
     saveKeyboardSound(next);
   }, []);
+  // A pointer left resting on the controls must not keep them lit while
+  // typing; only actually moving it brings them back.
+  const [pointerAwake, setPointerAwake] = useState(false);
   const handleKeystroke = useCallback(
     (kind: KeystrokeSoundKind) => {
+      setPointerAwake(false);
       if (sound.enabled) playKeystroke(kind, sound.volume);
     },
     [sound],
@@ -180,7 +185,15 @@ export function TypingPage() {
   };
 
   return (
-    <main className={`test-page test-page--${state.status}`}>
+    <main
+      className={`test-page test-page--${state.status}`}
+      data-pointer-awake={pointerAwake ? "true" : undefined}
+      onPointerMove={(event) => {
+        if (event.movementX !== 0 || event.movementY !== 0) {
+          setPointerAwake(true);
+        }
+      }}
+    >
       <h1 className="sr-only">TypeThock typing test</h1>
       {state.status !== "completed" ? (
         <>
@@ -193,8 +206,12 @@ export function TypingPage() {
             onCustomEditorOpenChange={setCustomEditorOpen}
             onChange={(config, customText) => {
               changeConfig(config, customText);
-              focusCapture();
+              // Let people flip several options in a row before typing.
+              if (document.querySelector(".options-panel") === null) {
+                focusCapture();
+              }
             }}
+            onDismissOptions={focusCapture}
           />
           {customEditorOpen ? null : (
             <div className="typing-stage">
@@ -220,13 +237,18 @@ export function TypingPage() {
                       String(state.prompt.words.length),
                     ].join("/")}
               </span>
+              {state.status === "ready" ? (
+                <span>
+                  <span className="hint-keyboard">start typing to begin</span>
+                  <span className="hint-touch">tap the words to begin</span>
+                </span>
+              ) : null}
             </div>
             <div className="typing-stage-main">
               <div className="prompt-context">
                 {state.config.contentType === "code" ? (
                   <header className="code-prompt-intro">
                     <div className="code-prompt-title">
-                      <p>{state.prompt.attribution}</p>
                       <h2 id="code-exercise-title" title={state.prompt.title}>
                         {state.prompt.title}
                       </h2>
@@ -260,39 +282,14 @@ export function TypingPage() {
                   </p>
                 ) : null}
               </div>
-              {state.config.contentType === "code" ? (
-                <>
-                  <section
-                    className="code-workbench"
-                    data-capture-focused={captureFocused ? "true" : undefined}
-                    aria-labelledby="code-exercise-title"
-                  >
-                    <PromptView
-                      key={state.runId}
-                      state={state}
-                      captureRef={captureRef}
-                      captureFocused={captureFocused}
-                      compositionText={compositionText}
-                    />
-                    <footer className="code-editor-status" aria-hidden="true">
-                      <span>spaces: 4</span>
-                      <span>
-                        line {String(state.wordIndex + 1)} of{" "}
-                        {String(state.prompt.words.length)}
-                      </span>
-                    </footer>
-                  </section>
-                  <aside
-                    className="code-learning-notes"
-                    aria-label="Code exercise notes"
-                  >
-                    <p>{state.prompt.lesson}</p>
-                    <small className="code-prompt-assumptions">
-                      Assumes {state.prompt.assumptions}.
-                    </small>
-                  </aside>
-                </>
-              ) : (
+              <div
+                className={
+                  state.config.contentType === "code"
+                    ? "prompt-frame code-workbench"
+                    : "prompt-frame"
+                }
+                data-capture-focused={captureFocused ? "true" : undefined}
+              >
                 <PromptView
                   key={state.runId}
                   state={state}
@@ -300,20 +297,40 @@ export function TypingPage() {
                   captureFocused={captureFocused}
                   compositionText={compositionText}
                 />
-              )}
+                {captureFocused ? null : (
+                  <p className="focus-hint" aria-hidden="true">
+                    <span className="hint-keyboard">
+                      click or press any key to type
+                    </span>
+                    <span className="hint-touch">tap to type</span>
+                  </p>
+                )}
+              </div>
+              {state.config.contentType === "code" ? (
+                <aside
+                  className="code-learning-notes"
+                  aria-label="Code exercise notes"
+                >
+                  <p>{state.prompt.lesson}</p>
+                  <small className="code-prompt-assumptions">
+                    Assumes {state.prompt.assumptions}.
+                  </small>
+                </aside>
+              ) : null}
               <div className="test-restart-row">
                 <button
                   ref={restartButtonRef}
                   type="button"
                   className="test-restart"
                   aria-label="Restart test"
-                  title="Restart test"
                   onClick={restartAndFocus}
                 >
                   <svg aria-hidden="true" viewBox="0 0 24 24">
                     <path d="M19 7v5h-5" />
                     <path d="M18.1 12a6.5 6.5 0 1 1-1.9-4.6L19 10" />
                   </svg>
+                  <span>restart</span>
+                  <kbd>esc</kbd>
                 </button>
               </div>
             </div>
@@ -372,6 +389,7 @@ export function TypingPage() {
         <ResultsView
           result={state.result}
           saveStatus={saveStatus}
+          comparison={comparison}
           restartButtonRef={restartButtonRef}
           onRestart={restartAndFocus}
           onChangeTest={changeTest}

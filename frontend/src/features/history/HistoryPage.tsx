@@ -19,7 +19,14 @@ import {
   loadGuestResults,
 } from "../typing/storage";
 import type { TypingResult } from "../typing/types";
-import { codeLanguageLabel } from "../typing/codeCorpus";
+import {
+  formatMode,
+  isBetterRecord,
+  practiceActivity,
+  recordKey,
+  trendRuns,
+} from "./records";
+import { TrendChart } from "./TrendChart";
 
 const EMPTY_RESULTS: readonly TypingResult[] = [];
 const EMPTY_SUMMARY: ResultSummary = {
@@ -38,48 +45,12 @@ interface HistorySnapshot {
   state: "loading" | "ready" | "error";
 }
 
-function formatMode(result: TypingResult): string {
-  const modifiers = [
-    result.contentType === result.mode ? "" : result.contentType,
-    result.codeLanguage === undefined
-      ? ""
-      : codeLanguageLabel(result.codeLanguage),
-    result.language === "es" ? "español" : "",
-    result.errorPolicy === "strict" ? "strict" : "",
-    result.punctuation ? "punctuation" : "",
-    result.numbers ? "numbers" : "",
-  ].filter(Boolean);
-  const limit =
-    result.contentType === "words"
-      ? [result.mode, String(result.modeValue)]
-      : [
-          `${String(result.modeValue)} ${result.contentType === "code" ? "lines" : "words"}`,
-        ];
-  return [...limit, ...modifiers].join(" · ");
-}
-
-function recordKey(result: TypingResult): string {
-  return [
-    result.mode,
-    String(result.modeValue),
-    String(result.punctuation),
-    String(result.numbers),
-    result.contentType,
-    result.language,
-    result.codeLanguage ?? "",
-    result.wordListVersion,
-    result.errorPolicy,
-  ].join(":");
-}
-
-function isBetterRecord(candidate: TypingResult, current: TypingResult): boolean {
-  return (
-    candidate.wpm > current.wpm ||
-    (candidate.wpm === current.wpm &&
-      (candidate.accuracy > current.accuracy ||
-        (candidate.accuracy === current.accuracy &&
-          candidate.completedAt < current.completedAt)))
-  );
+function formatPractice(durationMs: number): string {
+  const seconds = Math.round(durationMs / 1_000);
+  if (seconds < 60) return `${String(seconds)} sec`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${String(minutes)} min`;
+  return `${String(Math.floor(minutes / 60))} hr ${String(minutes % 60)} min`;
 }
 
 function summarize(results: readonly TypingResult[]): ResultSummary {
@@ -346,6 +317,10 @@ export function HistoryPage() {
     null,
   );
 
+  const rowResults = useMemo(() => rows.map(({ result }) => result), [rows]);
+  const trend = useMemo(() => trendRuns(rowResults), [rowResults]);
+  const activity = practiceActivity(rowResults, new Date());
+
   const retry = useCallback(() => {
     if (cursor !== undefined) {
       loadMore(cursor);
@@ -357,7 +332,7 @@ export function HistoryPage() {
 
   return (
     <main className="history-page">
-      <h1 className="sr-only">History</h1>
+      <h1>History</h1>
 
       {hasLegacyResults ? (
         <p className="legacy-history-notice" role="status">
@@ -381,28 +356,45 @@ export function HistoryPage() {
       ) : rows.length === 0 ? (
         <section className="empty-state">
           <p>No saved runs yet. Finish a test and it will appear here.</p>
-          <Link to="/">start a test</Link>
+          <Link to="/" className="button-primary">start a test</Link>
         </section>
       ) : (
         <>
-          <p className="history-stats">
-            <span>
-              <strong>{String(summary.totalRuns)}</strong> runs
-            </span>
-            <span>
-              <strong>{String(Math.round(summary.highestWpm))}</strong> best wpm
-            </span>
-            {best !== null ? (
-              <span>
-                <strong>{formatMode(best)}</strong> best run
-              </span>
-            ) : null}
-            <span>
-              <strong>{summary.averageAccuracy.toFixed(1)}%</strong> avg accuracy
-            </span>
+          <p className="history-activity">
+            {activity.testsToday === 0
+              ? "No tests yet today."
+              : `${String(activity.testsToday)} ${activity.testsToday === 1 ? "test" : "tests"} today, ${formatPractice(activity.msToday)} of typing.`}
+            {activity.streakDays > 1
+              ? ` ${String(activity.streakDays)} days in a row.`
+              : ""}
           </p>
+          <dl className="history-stats">
+            <div>
+              <dt>best wpm</dt>
+              <dd>{String(Math.round(summary.highestWpm))}</dd>
+            </div>
+            <div>
+              <dt>average accuracy</dt>
+              <dd>{summary.averageAccuracy.toFixed(1)}%</dd>
+            </div>
+            <div>
+              <dt>tests</dt>
+              <dd>{String(summary.totalRuns)}</dd>
+            </div>
+            <div>
+              <dt>time typing</dt>
+              <dd>{formatPractice(summary.totalPracticeMs)}</dd>
+            </div>
+          </dl>
+          <TrendChart runs={trend} />
           {best !== null ? (
-            <PaceChart buckets={best.paceBuckets} />
+            <details className="best-run">
+              <summary>
+                Best run: {String(Math.round(best.wpm))} wpm on{" "}
+                {formatMode(best)}
+              </summary>
+              <PaceChart buckets={best.paceBuckets} />
+            </details>
           ) : null}
           <div className="history-table-wrap">
             <table className="history-table">
