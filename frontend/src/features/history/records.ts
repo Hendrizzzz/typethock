@@ -1,6 +1,6 @@
 import type { ResultSummary } from "../../api/client";
 import { codeLanguageLabel } from "../typing/codeCorpus";
-import type { TypingResult } from "../typing/types";
+import type { Prompt, TestConfig, TypingResult } from "../typing/types";
 
 /** How a finished run compares with earlier runs of exactly the same test. */
 export type RunComparison =
@@ -11,7 +11,7 @@ export type RunComparison =
 export function formatMode(result: TypingResult): string {
   const modifiers = [
     result.language === "es" ? "Spanish" : "",
-    result.errorPolicy === "strict" ? "strict" : "",
+    result.errorPolicy === "strict" ? "fix mistakes first" : "",
     result.punctuation ? "punctuation" : "",
     result.numbers ? "numbers" : "",
   ].filter(Boolean);
@@ -27,11 +27,13 @@ export function formatMode(result: TypingResult): string {
       : result.contentType === "words"
         ? [`${value} ${result.mode === "time" ? "seconds" : "words"}`]
         : [result.contentType, `${value} words`];
-  return [...test, ...modifiers].join(" · ");
+  return [...test, ...modifiers].join(", ");
 }
 
 /** Runs are only comparable when every part of the test setup matches. */
-export function recordKey(result: TypingResult): string {
+export function recordKey(
+  result: TestConfig & Pick<TypingResult, "wordListVersion">,
+): string {
   return [
     result.mode,
     String(result.modeValue),
@@ -39,10 +41,36 @@ export function recordKey(result: TypingResult): string {
     String(result.numbers),
     result.contentType,
     result.language,
-    result.codeLanguage ?? "",
+    result.contentType === "code" ? (result.codeLanguage ?? "") : "",
     result.wordListVersion,
     result.errorPolicy,
   ].join(":");
+}
+
+export function recordKeyForRun(config: TestConfig, prompt: Prompt): string {
+  return recordKey({ ...config, wordListVersion: prompt.wordListVersion });
+}
+
+export function bestAmong(
+  results: readonly TypingResult[],
+  key: string,
+  exceptId?: string,
+): number | null {
+  return results.reduce<number | null>(
+    (highest, run) =>
+      run.clientResultId === exceptId || recordKey(run) !== key
+        ? highest
+        : Math.max(highest ?? 0, run.wpm),
+    null,
+  );
+}
+
+export function bestsFromSummary(
+  summary: ResultSummary,
+): ReadonlyMap<string, number> {
+  return new Map(
+    summary.records.map(({ result }) => [recordKey(result), result.wpm]),
+  );
 }
 
 export function isBetterRecord(
@@ -65,14 +93,7 @@ export function compareWithEarlier(
   earlier: readonly TypingResult[],
 ): RunComparison | null {
   if (result.contentType !== "words") return null;
-  const key = recordKey(result);
-  const best = earlier.reduce<number | null>(
-    (highest, run) =>
-      run.clientResultId === result.clientResultId || recordKey(run) !== key
-        ? highest
-        : Math.max(highest ?? 0, run.wpm),
-    null,
-  );
+  const best = bestAmong(earlier, recordKey(result), result.clientResultId);
   if (best === null) return { kind: "first" };
   return result.wpm > best
     ? { kind: "best", previousWpm: best }
@@ -83,6 +104,8 @@ export function compareWithEarlier(
 export function compareWithSummary(
   result: TypingResult,
   summary: ResultSummary,
+  /** The best of this test before the run, when it is known. */
+  previousWpm?: number,
 ): RunComparison | null {
   if (result.contentType !== "words") return null;
   const key = recordKey(result);
@@ -91,87 +114,108 @@ export function compareWithSummary(
   );
   if (record === undefined) return null;
   return record.result.clientResultId === result.clientResultId
-    ? { kind: "best" }
+    ? previousWpm === undefined
+      ? { kind: "best" }
+      : { kind: "best", previousWpm }
     : { kind: "behind", bestWpm: record.result.wpm };
 }
 
-export function comparisonMessage(
-  comparison: RunComparison,
-  wpm: number,
-): string {
-  if (comparison.kind === "first") {
-    return "First run of this test. This is the score to beat.";
-  }
-  if (comparison.kind === "best") {
-    const gain =
-      comparison.previousWpm === undefined
-        ? 0
-        : Math.round(wpm) - Math.round(comparison.previousWpm);
-    return gain > 0
-      ? `New personal best, up ${String(gain)} wpm`
-      : "New personal best";
-  }
-  const gap = Math.round(comparison.bestWpm) - Math.round(wpm);
-  return gap > 0
-    ? `${String(gap)} wpm below your best of ${String(Math.round(comparison.bestWpm))}`
-    : "Level with your personal best";
+/** Speed at which the headline becomes words per minute. Below it, accuracy
+    is the number worth watching. */
+export const SPEED_LEADS_FROM_WPM = 20;
+
+const TREND_RUNS = 16;
+const MIN_TREND_RUNS = 4;
+
+export interface TestGroup {
+  key: string;
+  label: string;
+  /** Oldest first. */
+  runs: readonly TypingResult[];
 }
 
-export interface PracticeActivity {
-  testsToday: number;
-  msToday: number;
-  /** Consecutive days with a run, ending today or yesterday. */
-  streakDays: number;
-}
-
-function dayKey(date: Date): string {
-  return [date.getFullYear(), date.getMonth(), date.getDate()].join("-");
-}
-
-export function practiceActivity(
-  results: readonly TypingResult[],
-  now: Date,
-): PracticeActivity {
-  const today = dayKey(now);
-  const todayRuns = results.filter(
-    (result) => dayKey(new Date(result.completedAt)) === today,
-  );
-  const days = new Set(
-    results.map((result) => dayKey(new Date(result.completedAt))),
-  );
-  // Step by calendar date, not by 24 hours, so clock changes cannot skip a day.
-  const cursor = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  if (!days.has(today)) cursor.setDate(cursor.getDate() - 1);
-  let streakDays = 0;
-  while (days.has(dayKey(cursor))) {
-    streakDays += 1;
-    cursor.setDate(cursor.getDate() - 1);
-  }
-  return {
-    testsToday: todayRuns.length,
-    msToday: todayRuns.reduce((total, run) => total + run.durationMs, 0),
-    streakDays,
-  };
-}
-
-const TREND_RUNS = 30;
-
-/** Oldest-first recent runs of the most practised test; mixing different
-    tests in one line would show changes in the test, not in the typist. */
-export function trendRuns(
+/** The tests someone takes most, each with its recent runs. Mixing different
+    tests in one chart would show changes in the test, not in the typist. */
+export function testGroups(
   newestFirst: readonly TypingResult[],
-): readonly TypingResult[] {
+): readonly TestGroup[] {
   const groups = new Map<string, TypingResult[]>();
   for (const result of newestFirst) {
-    if (result.contentType !== "words") continue;
-    const key = recordKey(result);
+    // Custom text differs every time, so there is no trend to read in it.
+    if (result.contentType === "custom") continue;
+    const key =
+      result.contentType === "words"
+        ? recordKey(result)
+        : `${result.contentType}:${result.codeLanguage ?? ""}`;
     const group = groups.get(key);
     if (group === undefined) groups.set(key, [result]);
     else group.push(result);
   }
-  let largest: TypingResult[] = [];
-  for (const group of groups.values()) {
-    if (group.length > largest.length) largest = group;
+  return [...groups]
+    .sort((left, right) => right[1].length - left[1].length)
+    .slice(0, 4)
+    .map(([key, runs]) => {
+      const [latest] = runs;
+      return {
+        key,
+        label:
+          latest === undefined
+            ? ""
+            : latest.contentType === "words"
+              ? formatMode(latest)
+              : latest.contentType === "quote"
+                ? "quotes"
+                : `${codeLanguageLabel(latest.codeLanguage ?? "python3")} code`,
+        runs: runs.slice(0, TREND_RUNS).reverse(),
+      };
+    });
+}
+
+function average(values: readonly number[]): number {
+  return values.reduce((total, value) => total + value, 0) / values.length;
+}
+
+/** Answers "am I getting better?" in words, or says how to find out. */
+export function trendAnswer(runs: readonly TypingResult[]): {
+  answer: string;
+  rest: string;
+} {
+  if (runs.length < MIN_TREND_RUNS) {
+    const more = MIN_TREND_RUNS - runs.length;
+    return {
+      answer: "Too early to say.",
+      rest: `Take ${String(more)} more of this test and you will see.`,
+    };
   }
-  return largest.length < 2 ? [] : largest.slice(0, TREND_RUNS).reverse();
+  // Compare the start with the end, not one lucky run with another.
+  const slice = Math.max(2, Math.floor(runs.length / 4));
+  const early = runs.slice(0, slice);
+  const late = runs.slice(-slice);
+  const change = Math.round(
+    average(late.map(({ wpm }) => wpm)) - average(early.map(({ wpm }) => wpm)),
+  );
+  const before = Math.round(average(early.map(({ accuracy }) => accuracy)));
+  const after = Math.round(average(late.map(({ accuracy }) => accuracy)));
+  const accuracy =
+    before === after
+      ? `accuracy held at ${String(after)}%`
+      : `accuracy went from ${String(before)}% to ${String(after)}%`;
+  const span = `over your last ${String(runs.length)} tests of this kind, and ${accuracy}.`;
+  if (change >= 2) {
+    return { answer: `Yes. ${String(change)} wpm faster`, rest: span };
+  }
+  if (change <= -2) {
+    return after > before
+      ? {
+          answer: "More careful lately.",
+          rest: `${String(-change)} wpm slower ${span}`,
+        }
+      : {
+          answer: `A little slower lately, by ${String(-change)} wpm`,
+          rest: span,
+        };
+  }
+  return after >= before + 2
+    ? { answer: "Yes, more accurate.", rest: `Speed held steady ${span}` }
+    : { answer: "Holding steady", rest: span };
 }

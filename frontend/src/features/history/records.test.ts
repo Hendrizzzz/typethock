@@ -4,10 +4,9 @@ import type { TypingResult } from "../typing/types";
 import {
   compareWithEarlier,
   compareWithSummary,
-  comparisonMessage,
   formatMode,
-  practiceActivity,
-  trendRuns,
+  testGroups,
+  trendAnswer,
 } from "./records";
 
 let sequence = 0;
@@ -44,17 +43,17 @@ function run(overrides: Partial<TypingResult> = {}): TypingResult {
 }
 
 describe("run comparison", () => {
-  it("distinguishes first, best, tied, and slower runs", () => {
+  it("distinguishes first, best, and slower runs", () => {
     const earlier = [run({ wpm: 60 }), run({ wpm: 70.2 })];
-    const message = (wpm: number, runs = earlier) => {
-      const comparison = compareWithEarlier(run({ wpm }), runs);
-      return comparison === null ? null : comparisonMessage(comparison, wpm);
-    };
-    expect(message(50, [])).toMatch(/^First run/u);
-    expect(message(75)).toBe("New personal best, up 5 wpm");
-    expect(message(70.3)).toBe("New personal best");
-    expect(message(70.2)).toBe("Level with your personal best");
-    expect(message(65)).toBe("5 wpm below your best of 70");
+    expect(compareWithEarlier(run({ wpm: 50 }), [])).toEqual({ kind: "first" });
+    expect(compareWithEarlier(run({ wpm: 75 }), earlier)).toEqual({
+      kind: "best",
+      previousWpm: 70.2,
+    });
+    expect(compareWithEarlier(run({ wpm: 65 }), earlier)).toEqual({
+      kind: "behind",
+      bestWpm: 70.2,
+    });
   });
 
   it("never compares across different tests or unranked text", () => {
@@ -78,6 +77,10 @@ describe("run comparison", () => {
     expect(compareWithSummary(current, summary(current))).toEqual({
       kind: "best",
     });
+    expect(compareWithSummary(current, summary(current), 72)).toEqual({
+      kind: "best",
+      previousWpm: 72,
+    });
     expect(compareWithSummary(current, summary(run({ wpm: 90 })))).toEqual({
       kind: "behind",
       bestWpm: 90,
@@ -85,42 +88,54 @@ describe("run comparison", () => {
   });
 });
 
-describe("practice activity", () => {
-  const now = new Date(2026, 5, 10, 18);
-  const daysAgo = (days: number) =>
-    run({ completedAt: new Date(2026, 5, 10 - days, 9).toISOString() });
+describe("am I getting better", () => {
+  const speeds = (...values: number[]) => values.map((wpm) => run({ wpm }));
 
-  it("counts today and keeps yesterday's streak alive", () => {
-    expect(practiceActivity([daysAgo(0), daysAgo(0), daysAgo(1)], now)).toEqual({
-      testsToday: 2,
-      msToday: 60_000,
-      streakDays: 2,
-    });
-    expect(practiceActivity([daysAgo(1), daysAgo(2)], now).streakDays).toBe(2);
-    expect(practiceActivity([daysAgo(2)], now).streakDays).toBe(0);
+  it("groups by test, most taken first, and puts each oldest first", () => {
+    const newest = run({ wpm: 70 });
+    const oldest = run({ wpm: 50 });
+    const groups = testGroups([
+      newest,
+      run({ modeValue: 15 }),
+      run({ contentType: "custom" }),
+      oldest,
+    ]);
+    expect(groups.map(({ label }) => label)).toEqual([
+      "30 seconds",
+      "15 seconds",
+    ]);
+    expect(groups[0]?.runs).toEqual([oldest, newest]);
+  });
+
+  it("answers plainly, and only once there is enough to go on", () => {
+    expect(trendAnswer(speeds(50)).answer).toBe("Too early to say.");
+    expect(trendAnswer(speeds(50)).rest).toContain("Take 3 more");
+    expect(trendAnswer(speeds(50, 50, 60, 60)).answer).toBe(
+      "Yes. 10 wpm faster",
+    );
+    expect(trendAnswer(speeds(60, 60, 60, 61)).answer).toBe("Holding steady");
+    expect(trendAnswer(speeds(60, 60, 50, 50)).answer).toContain("slower");
+    expect(
+      trendAnswer([
+        run({ wpm: 60, accuracy: 90 }),
+        run({ wpm: 60, accuracy: 90 }),
+        run({ wpm: 50, accuracy: 97 }),
+        run({ wpm: 50, accuracy: 97 }),
+      ]).answer,
+    ).toBe("More careful lately.");
   });
 });
 
-describe("trend and labels", () => {
-  it("plots the most practised test, oldest first", () => {
-    const newest = run({ wpm: 70 });
-    const oldest = run({ wpm: 50 });
-    expect(trendRuns([newest, run({ modeValue: 15 }), oldest])).toEqual([
-      oldest,
-      newest,
-    ]);
-    expect(trendRuns([newest])).toEqual([]);
-  });
-
+describe("labels", () => {
   it("names tests in plain words", () => {
     expect(formatMode(run())).toBe("30 seconds");
     expect(
       formatMode(run({ mode: "words", modeValue: 25, punctuation: true })),
-    ).toBe("25 words · punctuation");
+    ).toBe("25 words, punctuation");
     expect(
       formatMode(
         run({ contentType: "code", codeLanguage: "python3", modeValue: 5 }),
       ),
-    ).toBe("Python 3 · 5 lines");
+    ).toBe("Python 3, 5 lines");
   });
 });

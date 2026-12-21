@@ -373,3 +373,36 @@ export const ENGLISH_WORDS_V1 = [
   "yet",
   "young",
 ] as const;
+
+/** The short, frequent words everyday tests draw from, so typing flows. */
+export const ENGLISH_EVERYDAY_WORDS: readonly string[] = (
+    "the of and a to in is you that it he was for on are as with his they " +
+    "at be this have from or one had by but not what all were we when your " +
+    "can said there use an each which she do how their if will up other " +
+    "about out many then them these so some her would make like him into " +
+    "time has look two more write go see no way could people my than first " +
+    "been call who now find long down day did get come made part over take " +
+    "only little work know place year live back give most very after thing " +
+    "just name good think great where help through much before line right " +
+    "mean same tell follow came want show also around form three small does " +
+    "another well large must even such because turn here went read need " +
+    "land home move kind hand again change off play air away animal house " +
+    "point page letter mother answer found still learn should world high " +
+    "every near add food between own below last school keep never start " +
+    "without question together children important really everything morning " +
+    "system problem during against however almost enough country always " +
+    "often nothing"
+).split(" ");
+
+/** More words for key practice and the wider common-words pack. */
+export const ENGLISH_EXTRA_WORDS: readonly string[] = (
+    "let thought farm saw got ease those car feet care took science eat " +
+    "began mountain sure watch wood main usual soon dog pose song product " +
+    "class area rock order piece told knew king hundred five interest reach " +
+    "vowel war lay pattern slow center person money serve map rule govern " +
+    "pull unit certain fly lead cry machine note figure star noun rest " +
+    "correct able pound done stood contain teach final gave ocean special " +
+    "tail produce inch multiply wheel force object decide surface moon foot " +
+    "test record boat gold possible plane stead wonder laugh thousand ago " +
+    "ran equate brought heat tire distant fill paint language"
+).split(" ");

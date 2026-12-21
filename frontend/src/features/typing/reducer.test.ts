@@ -1407,3 +1407,76 @@ describe("typing reducer contract", () => {
     });
   });
 });
+
+describe("pausing", () => {
+  const timed: TestConfig = {
+    mode: "time",
+    modeValue: 15,
+    punctuation: false,
+    numbers: false,
+    contentType: "words",
+    language: "en",
+    errorPolicy: "normal",
+  };
+  const start = () =>
+    typingReducer(
+      createTypingState(
+        timed,
+        {
+          id: "pause",
+          seed: 1,
+          wordListVersion: "en-v1",
+          generatorVersion: 1,
+          language: "en",
+          words: Array.from({ length: 80 }, () => "cat"),
+        },
+        "pause",
+      ),
+      { type: "insert", grapheme: "c", now: 0, wallNow: 0 },
+    );
+
+  it("never counts time away, and carries on with the next key", () => {
+    const paused = typingReducer(start(), {
+      type: "pause",
+      now: 1_000,
+      wallNow: 1_000,
+    });
+    expect(
+      typingReducer(paused, { type: "tick", now: 90_000, wallNow: 90_000 }),
+    ).toBe(paused);
+    const resumed = typingReducer(paused, {
+      type: "insert",
+      grapheme: "a",
+      now: 61_500,
+      wallNow: 61_500,
+    });
+    expect(resumed.pausedAt).toBeNull();
+    expect(resumed.currentInput).toEqual(["c", "a"]);
+    expect(resumed.inputEvents.at(-1)?.elapsedMs).toBe(1_000);
+    expect(resumed.deadline).toBe(15_000 + 60_500);
+  });
+
+  it("does not pause twice, before starting, or past the deadline", () => {
+    const ready = createTypingState(timed, start().prompt, "ready");
+    const pauseAt = (now: number) => ({ type: "pause", now, wallNow: now }) as const;
+    expect(typingReducer(ready, pauseAt(5))).toBe(ready);
+    const paused = typingReducer(start(), pauseAt(1_000));
+    expect(typingReducer(paused, pauseAt(2_000)).pausedAt).toBe(1_000);
+    expect(typingReducer(start(), pauseAt(20_000)).status).toBe("completed");
+  });
+
+  it("restores a run that was restarted by accident", () => {
+    const paused = typingReducer(start(), {
+      type: "pause",
+      now: 1_000,
+      wallNow: 1_000,
+    });
+    const fresh = typingReducer(paused, {
+      type: "restart",
+      runId: "fresh",
+      prompt: paused.prompt,
+      config: timed,
+    });
+    expect(typingReducer(fresh, { type: "restore", state: paused })).toBe(paused);
+  });
+});

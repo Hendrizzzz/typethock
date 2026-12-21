@@ -78,18 +78,21 @@ const KIND_BASES: Record<
 export function planThock(
   kind: KeystrokeSoundKind,
   random: () => number = Math.random,
+  tone = 0.3,
 ): ThockPlan {
   const base = KIND_BASES[kind];
+  // The default tone keeps the tuned register; the slider moves around it.
+  const pitch = 1 + (tone - 0.3) * 0.9;
   const jitter = (fraction: number): number =>
     1 + (random() * 2 - 1) * fraction;
   return {
-    bodyStartHz: Math.round(base.bodyStartHz * jitter(0.08)),
-    bodyRestHz: Math.round(base.bodyRestHz * jitter(0.08)),
+    bodyStartHz: Math.round(base.bodyStartHz * pitch * jitter(0.08)),
+    bodyRestHz: Math.round(base.bodyRestHz * pitch * jitter(0.08)),
     bodyDecaySeconds: base.bodyDecaySeconds * jitter(0.14),
     subHz: Math.round(base.subHz * jitter(0.07)),
     subPeakGain: base.subPeakGain * jitter(0.18),
     subDecaySeconds: 0.06 * jitter(0.15),
-    tapCutoffHz: Math.round(base.tapCutoffHz * jitter(0.12)),
+    tapCutoffHz: Math.round(base.tapCutoffHz * pitch * pitch * jitter(0.12)),
     tapPeakGain: 0.16 * jitter(0.25),
     startDelaySeconds: random() * 0.01,
   };
@@ -169,6 +172,7 @@ export function primeKeyboardSound(): void {
 export function playKeystroke(
   kind: KeystrokeSoundKind,
   volume: number,
+  tone?: number,
 ): void {
   try {
     const active = ensureGraph(volume);
@@ -177,7 +181,7 @@ export function playKeystroke(
     if (context.state !== "running") {
       void context.resume().catch(() => {});
     }
-    const plan = planThock(kind);
+    const plan = planThock(kind, Math.random, tone);
     const attackAt = context.currentTime + Math.max(0, plan.startDelaySeconds);
 
     // Layer 1: the "thock" itself — a pitched impact body whose frequency

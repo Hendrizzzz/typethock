@@ -2,7 +2,7 @@ import type { Prompt, TestConfig } from "./types";
 import { codeLanguageLabel, selectCodeExercise } from "./codeCorpus";
 import { PRACTICE_QUOTES_V3 } from "./quotes";
 import { SPANISH_WORDS_V1 } from "./spanishWordList";
-import { ENGLISH_WORDS_V1 } from "./wordList";
+import { ENGLISH_EVERYDAY_WORDS } from "./wordList";
 
 const PUNCTUATION = [".", ",", "?", "!", ":", ";"] as const;
 
@@ -151,12 +151,20 @@ export function generatePrompt(
   const random = mulberry32(seed);
   const words: string[] = [];
   const sourceWords =
-    config.language === "es" ? SPANISH_WORDS_V1 : ENGLISH_WORDS_V1;
+    config.language === "es" ? SPANISH_WORDS_V1 : ENGLISH_EVERYDAY_WORDS;
+  const recent: string[] = [];
 
   for (let index = 0; index < count; index += 1) {
-    const source =
-      sourceWords[Math.floor(random() * sourceWords.length)] ??
-      (config.language === "es" ? "palabra" : "word");
+    let source = "";
+    // Redraw a word seen moments ago; repeats read like a glitch.
+    for (let tries = 0; tries < 12; tries += 1) {
+      source =
+        sourceWords[Math.floor(random() * sourceWords.length)] ??
+        (config.language === "es" ? "palabra" : "word");
+      if (!recent.includes(source)) break;
+    }
+    recent.push(source);
+    if (recent.length > 12) recent.shift();
     words.push(decorateWord(source, index, config, random));
   }
 
@@ -177,6 +185,19 @@ export function generatePrompt(
     language: config.language,
     words,
   };
+}
+
+/** Rewrites a prompt so it never needs the Shift key. */
+export function lowercasePrompt(prompt: Prompt): Prompt {
+  const words = prompt.words
+    .map((word) =>
+      word
+        .toLocaleLowerCase(prompt.language)
+        .replaceAll("\u2019", "'")
+        .replace(/[^\p{Ll}\p{N}.,;'/-]/gu, ""),
+    )
+    .filter((word) => word.length > 0);
+  return words.length < 2 ? prompt : { ...prompt, words, lowercase: true };
 }
 
 export function extendPrompt(prompt: Prompt, config: TestConfig): Prompt {

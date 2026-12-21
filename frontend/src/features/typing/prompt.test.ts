@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   extendPrompt,
   generatePrompt,
+  lowercasePrompt,
   validateCustomText,
 } from "./prompt";
 import type { TestConfig } from "./types";
@@ -187,5 +188,29 @@ describe("prompt generation", () => {
       words: ["café", "listo"],
     });
     expect(custom.id).not.toContain("café");
+  });
+});
+
+describe("lowercase only", () => {
+  const prompt = {
+    id: "custom",
+    seed: 1,
+    wordListVersion: "custom-v1" as const,
+    generatorVersion: 1 as const,
+    language: "en" as const,
+    words: ["Hello,", "World!", "It\u2019s", "(fine)", "?"],
+  };
+
+  it("removes every key that needs Shift and marks the prompt", () => {
+    expect(lowercasePrompt(prompt)).toEqual({
+      ...prompt,
+      words: ["hello,", "world", "it's", "fine"],
+      lowercase: true,
+    });
+  });
+
+  it("keeps a prompt that would be left with too little to type", () => {
+    const tiny = { ...prompt, words: ["Hi!", "?"] };
+    expect(lowercasePrompt(tiny)).toBe(tiny);
   });
 });

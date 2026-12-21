@@ -69,7 +69,7 @@ The product must feel:
 
 ### Personalisation
 
-- Three original themes: Paper, Nocturne, and Tide.
+- Two themes, Sage (light) and Forest (dark).
 - Theme and test preferences stored locally; authentication secrets are never placed in Web Storage.
 - Preferences remain device-local in release 1. Cross-device preference sync is deferred.
 

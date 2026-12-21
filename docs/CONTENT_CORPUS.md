@@ -1,11 +1,26 @@
 # Content corpus and provenance
 
 Status: active
-Last reviewed: 2026-08-10
+Last reviewed: 2026-12-22
 
 TypeThock's content should be worth practising and safe to publish. It does not copy
 modern movie or television dialogue, song lyrics, commercial quote databases,
 LeetCode problem statements, editorials, solutions, or user submissions.
+
+## Everyday words
+
+English word tests draw from 200 common short words (4.2 letters on average) written
+for this project, so tests flow the way people expect from typing sites. Results keep
+the `en-v1` identity, because the server accepts no other English word-list version
+yet; a new identity should come with the next server release, so personal bests from
+the older, longer list are not mixed with new ones. Key practice and the "Common
+words" pack use every English word the app knows.
+
+## Text packs
+
+The emails, short stories, and science packs in `packs.ts` were written for TypeThock.
+Text someone pastes in stays in the tab: it is never stored or sent, and neither are
+the words of runs typed from it.
 
 ## Quote v3
 

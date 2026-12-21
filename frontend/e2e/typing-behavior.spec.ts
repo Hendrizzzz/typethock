@@ -2,8 +2,8 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 
 async function useCustomText(page: Page, text: string): Promise<void> {
   await page.getByRole("button", { name: "custom", exact: true }).click();
-  await page.getByLabel("Your practice text").fill(text);
-  await page.getByRole("button", { name: "use text" }).click();
+  await page.getByLabel("Or paste your own").fill(text);
+  await page.getByRole("button", { name: "start typing" }).click();
 }
 
 async function dispatchComposition(
@@ -184,15 +184,15 @@ test.describe("typing behavior parity", () => {
 
     await input.pressSequentially("at", { delay: 20 });
     await input.press("Space");
+    // Under a second is too short to score.
+    await page.waitForTimeout(1_100);
     await input.pressSequentially("dog", { delay: 20 });
 
-    await expect(page.getByText("accuracy", { exact: true })).toBeVisible();
+    await expect(page.locator(".results")).toBeVisible();
+    await expect(page.locator(".result-top")).toContainText(/87\.5%|88%/u);
     await expect(
-      page.locator(".result-details").getByText("87.5%", { exact: true }),
-    ).toBeVisible();
-    await expect(
-      page.locator(".result-details").getByText("7 correct", { exact: true }),
-    ).toBeVisible();
+      page.locator(".stats div").filter({ hasText: "letters" }),
+    ).toContainText("7");
   });
 
   test("deletes whole words without crossing a perfect previous word", async ({
@@ -220,14 +220,13 @@ test.describe("typing behavior parity", () => {
     await expect(secondWord.locator(".typing-caret")).toHaveCount(1);
     await expect(firstWord.locator(".is-correct")).toHaveCount(3);
 
+    await page.waitForTimeout(1_100);
     await input.pressSequentially("dog");
-    await expect(page.getByText("accuracy", { exact: true })).toBeVisible();
+    await expect(page.locator(".results")).toBeVisible();
+    await expect(page.locator(".result-top")).toContainText(/83\.3%|83%/u);
     await expect(
-      page.locator(".result-details").getByText("83.3%", { exact: true }),
-    ).toBeVisible();
-    await expect(
-      page.locator(".result-details").getByText("7 correct", { exact: true }),
-    ).toBeVisible();
+      page.locator(".stats div").filter({ hasText: "letters" }),
+    ).toContainText("7");
   });
 
   test("normalizes an IME-produced Unicode separator", async ({ page }) => {
@@ -291,7 +290,7 @@ test.describe("typing behavior parity", () => {
   }) => {
     await useCustomText(page, "cat dog");
     const input = page.getByRole("textbox", { name: "Typing input" });
-    const themeButton = page.locator('header button[aria-label^="Theme:"]');
+    const themeButton = page.locator(".site-header button");
     await themeButton.click();
     await themeButton.focus();
     await expect(themeButton).toBeFocused();
@@ -341,8 +340,8 @@ test.describe("typing behavior parity", () => {
     await input.pressSequentially("cat");
     await input.press("Space");
     await input.pressSequentially("dog");
-    await expect(page.getByText("accuracy", { exact: true })).toBeVisible();
-    await input.press("Tab");
+    await expect(page.locator(".results")).toBeVisible();
+    await page.keyboard.press("Tab");
     const againButton = page.getByRole("button", {
       // Touch layouts drop the visible key hint.
       name: /^again( enter)?$/u,

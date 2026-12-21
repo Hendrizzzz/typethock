@@ -1,9 +1,6 @@
 try {
-  const theme = localStorage.getItem("typethock.theme.v1");
   document.documentElement.dataset.theme =
-    theme === "paper" || theme === "nocturne" || theme === "tide"
-      ? theme
-      : "nocturne";
+    localStorage.getItem("typethock.theme.v2") === "forest" ? "forest" : "sage";
 } catch {
-  document.documentElement.dataset.theme = "nocturne";
+  document.documentElement.dataset.theme = "sage";
 }
