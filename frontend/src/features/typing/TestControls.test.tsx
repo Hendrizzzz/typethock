@@ -1,3 +1,4 @@
+import { createRef, type ComponentProps } from "react";
 import {
   cleanup,
   fireEvent,
@@ -7,6 +8,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { DEFAULT_PREFS } from "./prefs";
 import { TestControls } from "./TestControls";
 import type { TestConfig } from "./types";
 
@@ -22,128 +24,93 @@ const config: TestConfig = {
   errorPolicy: "normal",
 };
 
+function show(overrides: Partial<ComponentProps<typeof TestControls>> = {}) {
+  const props = {
+    config,
+    active: "words" as const,
+    prefs: DEFAULT_PREFS,
+    sound: { enabled: false, volume: 0.7, tone: 0.3 },
+    quiet: false,
+    firstControlRef: createRef<HTMLButtonElement>(),
+    onTest: vi.fn(),
+    onConfig: vi.fn(),
+    onPrefs: vi.fn(),
+    onSound: vi.fn(),
+    onCustom: vi.fn(),
+    onStopPractice: vi.fn(),
+    onOptionsOpen: vi.fn(),
+    onDone: vi.fn(),
+    children: null,
+    ...overrides,
+  };
+  render(<TestControls {...props} />);
+  return props;
+}
+
+const press = (name: string | RegExp) => {
+  fireEvent.click(screen.getByRole("button", { name }));
+};
+
 describe("TestControls", () => {
-  it("exposes semantic configuration groups and toggles strict mode", () => {
-    const onChange = vi.fn();
-    render(
-      <TestControls config={config} disabled={false} onChange={onChange} />,
-    );
-
-    const textSource = screen.getByRole("group", { name: "Text source" });
-    const testLimit = screen.getByRole("group", { name: "Test limit" });
-    expect(textSource).toBeVisible();
+  it("offers five kinds of test and the matching lengths", () => {
+    const props = show();
     expect(
-      within(textSource).getByRole("button", { name: "words" }),
-    ).toBeVisible();
+      within(screen.getByRole("group", { name: "Test type" }))
+        .getAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual(["time", "words", "quote", "code", "custom"]);
     expect(
-      within(testLimit).getByRole("button", { name: "words" }),
+      screen.getByRole("group", { name: "Number of words" }),
     ).toBeVisible();
-    expect(screen.getByRole("group", { name: "Language" })).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "strict" }));
+    press("time");
+    expect(props.onTest).toHaveBeenLastCalledWith({
+      ...config,
+      mode: "time",
+      modeValue: 30,
+    });
+    press("custom");
+    expect(props.onCustom).toHaveBeenCalled();
+  });
 
-    expect(onChange).toHaveBeenCalledWith({
+  it("separates settings of the test from settings of the screen", () => {
+    const props = show();
+    press("options");
+    press("fix mistakes first");
+    expect(props.onConfig).toHaveBeenLastCalledWith({
       ...config,
       errorPolicy: "strict",
     });
-  });
-
-  it("validates, normalizes, and applies tab-local custom text", () => {
-    const onChange = vi.fn();
-    render(
-      <TestControls config={config} disabled={false} onChange={onChange} />,
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "custom" }));
-    expect(screen.getByLabelText("Your practice text")).toBeVisible();
-
-    fireEvent.click(screen.getByRole("button", { name: "use text" }));
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Enter at least two words.",
-    );
-
-    fireEvent.change(screen.getByLabelText("Your practice text"), {
-      target: { value: "  cafe\u0301\n listo  " },
+    press("lowercase only");
+    expect(props.onConfig).toHaveBeenLastCalledWith(config, {
+      lowercase: true,
     });
-    fireEvent.click(screen.getByRole("button", { name: "use text" }));
-
-    expect(onChange).toHaveBeenCalledWith(
-      {
-        ...config,
-        contentType: "custom",
-        mode: "words",
-        modeValue: 2,
-        punctuation: false,
-        numbers: false,
-      },
-      "café listo",
-    );
-    expect(screen.queryByLabelText("Your practice text")).not.toBeInTheDocument();
+    press("live speed");
+    expect(props.onPrefs).toHaveBeenLastCalledWith({ liveSpeed: true });
+    expect(props.onConfig).toHaveBeenCalledTimes(2);
   });
 
-  it("closes an unused custom editor when another configuration is chosen", () => {
-    const onChange = vi.fn();
-    render(
-      <TestControls config={config} disabled={false} onChange={onChange} />,
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "custom" }));
-    fireEvent.click(screen.getByRole("button", { name: "use text" }));
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Enter at least two words.",
-    );
-
-    const textSource = screen.getByRole("group", { name: "Text source" });
-    fireEvent.click(within(textSource).getByRole("button", { name: "words" }));
-
-    expect(screen.queryByLabelText("Your practice text")).not.toBeInTheDocument();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "custom" }));
-    fireEvent.click(screen.getByRole("button", { name: "strict" }));
-    expect(screen.queryByLabelText("Your practice text")).not.toBeInTheDocument();
-  });
-
-  it("offers the code corpus and switches its programming language", () => {
-    const onChange = vi.fn();
-    const codeConfig: TestConfig = {
-      ...config,
-      modeValue: 8,
-      contentType: "code",
-      language: "en",
-      codeLanguage: "python3",
-    };
-    render(
-      <TestControls
-        config={codeConfig}
-        disabled={false}
-        onChange={onChange}
-      />,
-    );
-
-    expect(
-      screen.getByText("512 Python 3 drills · 32 concepts · 16 contexts"),
-    ).toBeVisible();
-    const language = screen.getByRole("combobox", {
-      name: "Code language",
+  it("keeps what is switched on readable, and closes on Escape or outside", () => {
+    const props = show({
+      config: { ...config, punctuation: true, language: "es" },
     });
-    expect(language).toHaveValue("python3");
-    fireEvent.change(language, { target: { value: "go" } });
-    expect(onChange).toHaveBeenCalledWith({
-      ...codeConfig,
-      codeLanguage: "go",
-    });
+    const trigger = screen.getByRole("button", { name: /^options/u });
+    expect(trigger).toHaveTextContent("Spanish, punctuation");
+    fireEvent.click(trigger);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByRole("group", { name: "Options" })).toBeNull();
+    expect(props.onDone).toHaveBeenCalledTimes(1);
+    fireEvent.click(trigger);
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole("group", { name: "Options" })).toBeNull();
   });
 
-  it("disables every configuration control while a test is running", () => {
-    render(
-      <TestControls config={config} disabled onChange={vi.fn()} />,
-    );
-
-    for (const button of screen.getAllByRole("button")) {
-      expect(button).toBeDisabled();
-    }
-    for (const select of screen.queryAllByRole("combobox")) {
-      expect(select).toBeDisabled();
-    }
+  it("hides lengths without a clock and offers a way out of practice", () => {
+    show({ active: "time", prefs: { ...DEFAULT_PREFS, noClock: true } });
+    expect(screen.queryByRole("group", { name: "Seconds" })).toBeNull();
+    cleanup();
+    const props = show({ active: null, practicing: ["r", "b"] });
+    expect(screen.getByText("practice: r b")).toBeVisible();
+    press("Stop practicing");
+    expect(props.onStopPractice).toHaveBeenCalled();
   });
 });

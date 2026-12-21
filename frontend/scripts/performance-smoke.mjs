@@ -97,7 +97,7 @@ try {
   await page.evaluate(() => document.fonts.ready);
   if (mode === "code") {
     await page
-      .getByRole("group", { name: "Text source" })
+      .getByRole("group", { name: "Test type" })
       .getByRole("button", { name: "code", exact: true })
       .click();
     await page
@@ -105,7 +105,7 @@ try {
       .selectOption("python3");
   } else {
     await page
-      .getByRole("group", { name: "Test limit" })
+      .getByRole("group", { name: "Test type" })
       .getByRole("button", { name: "words", exact: true })
       .click();
     await page.getByRole("button", { name: "10", exact: true }).click();
@@ -137,7 +137,7 @@ try {
     await input.pressSequentially(prompt, { delay: delayMs });
   }
   const typingEnd = await page.evaluate(() => performance.now());
-  await page.getByRole("heading", { name: /^\d+$/ }).waitFor();
+  await page.getByRole("heading", { name: /^\d+%?$/ }).waitFor();
   const wallDurationMs = performance.now() - wallStart;
   await page.waitForTimeout(250);
 

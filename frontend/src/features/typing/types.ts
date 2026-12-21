@@ -5,7 +5,9 @@ export type ResultSaveStatus =
   | "saved"
   | "queued"
   | "unavailable"
-  | "too-short";
+  | "too-short"
+  /** A practice round: it counts as practice, not as a score. */
+  | "practice";
 export type TypingLanguage = "en" | "es";
 export type CodeLanguage =
   | "cpp"
@@ -57,6 +59,8 @@ export interface Prompt {
   sourceUrl?: string;
   theme?: string;
   words: readonly string[];
+  /** The words were rewritten so none of them needs Shift. */
+  lowercase?: true;
 }
 
 export interface PaceBucket {
@@ -132,6 +136,8 @@ export interface TypingState {
   startedAt: number | null;
   deadline: number | null;
   completedAt: number | null;
+  /** When the clock stopped because typing lost focus; null while it runs. */
+  pausedAt: number | null;
   counters: TypingCounters;
   inputEvents: readonly TypingInputEvent[];
   result: TypingResult | null;
@@ -145,10 +151,12 @@ export type TypingAction =
       now: number;
       wallNow: number;
     }
-  | { type: "start"; now: number }
+  | { type: "start"; now: number; wallNow?: number }
   | { type: "backspace"; now: number; wallNow: number }
   | { type: "deleteWordBackward"; now: number; wallNow: number }
   | { type: "tick"; now: number; wallNow: number }
+  | { type: "pause"; now: number; wallNow: number }
+  | { type: "restore"; state: TypingState }
   | { type: "extendPrompt"; prompt: Prompt }
   | { type: "restart"; runId: string; prompt: Prompt; config: TestConfig };
 

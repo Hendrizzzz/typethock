@@ -8,11 +8,11 @@ import type {
   WordListVersion,
 } from "./types";
 
-export type ThemeName = "paper" | "nocturne" | "tide";
+export type ThemeName = "sage" | "forest";
 
 const CONFIG_KEY = "typethock.test-config.v2";
 const LEGACY_CONFIG_KEY = "typethock.test-config.v1";
-const THEME_KEY = "typethock.theme.v1";
+const THEME_KEY = "typethock.theme.v2";
 const GUEST_RESULTS_KEY = "typethock.guest-results.v4";
 const PREVIOUS_GUEST_RESULTS_KEY = "typethock.guest-results.v3";
 const PREVIOUS_V2_GUEST_RESULTS_KEY = "typethock.guest-results.v2";
@@ -20,6 +20,8 @@ const LEGACY_GUEST_RESULTS_KEY = "typethock.guest-results.v1";
 const MAX_GUEST_RESULTS = 100;
 
 export const MIN_SAVED_WORD_RESULT_DURATION_MS = 1_000;
+/** Fewer characters than this says nothing about how someone types. */
+export const MIN_SAVED_CHARACTERS = 5;
 
 export const DEFAULT_CONFIG: TestConfig = {
   mode: "time",
@@ -114,7 +116,7 @@ function wordListVersionMatchesDimensions(
   );
 }
 
-function readJson(key: string): unknown {
+export function readJson(key: string): unknown {
   try {
     const raw = localStorage.getItem(key);
     return raw === null ? null : (JSON.parse(raw) as unknown);
@@ -123,7 +125,7 @@ function readJson(key: string): unknown {
   }
 }
 
-function writeJson(key: string, value: unknown): boolean {
+export function writeJson(key: string, value: unknown): boolean {
   try {
     localStorage.setItem(key, JSON.stringify(value));
     return true;
@@ -132,7 +134,7 @@ function writeJson(key: string, value: unknown): boolean {
   }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -207,10 +209,8 @@ function isTestConfig(value: unknown): value is TestConfig {
         : value.modeValue === 10 ||
           value.modeValue === 25 ||
           value.modeValue === 50
-      : value.mode === "words" &&
-        isIntegerInRange(value.modeValue, 2, 300) &&
-        value.punctuation === false &&
-        value.numbers === false;
+      : // Quotes and code set their own length; the rest waits for word tests.
+        isIntegerInRange(value.modeValue, 2, 300);
   return (
     isMode &&
     dimensionsValid &&
@@ -478,10 +478,9 @@ export function saveTestConfig(config: TestConfig): boolean {
 
 export function loadTheme(): ThemeName {
   try {
-    const theme = localStorage.getItem(THEME_KEY);
-    return theme === "paper" || theme === "tide" ? theme : "nocturne";
+    return localStorage.getItem(THEME_KEY) === "forest" ? "forest" : "sage";
   } catch {
-    return "nocturne";
+    return "sage";
   }
 }
 
@@ -531,7 +530,11 @@ export function loadGuestResults(): TypingResult[] {
 }
 
 export function isResultSaveEligible(result: TypingResult): boolean {
-  return result.durationMs >= MIN_SAVED_WORD_RESULT_DURATION_MS;
+  return (
+    result.durationMs >= MIN_SAVED_WORD_RESULT_DURATION_MS &&
+    // Finishing a set of words is always a real run, however short they are.
+    (result.mode === "words" || result.typedCharacters >= MIN_SAVED_CHARACTERS)
+  );
 }
 
 export function hasLegacyGuestResults(): boolean {
@@ -567,11 +570,14 @@ export interface KeyboardSoundPrefs {
   enabled: boolean;
   /** Master volume from 0 to 1. */
   volume: number;
+  /** 0 is the deepest thock, 1 the sharpest. */
+  tone: number;
 }
 
 export const DEFAULT_KEYBOARD_SOUND: KeyboardSoundPrefs = {
   enabled: false,
   volume: 0.7,
+  tone: 0.3,
 };
 
 function isKeyboardSound(value: unknown): value is KeyboardSoundPrefs {
@@ -586,7 +592,17 @@ function isKeyboardSound(value: unknown): value is KeyboardSoundPrefs {
 
 export function loadKeyboardSound(): KeyboardSoundPrefs {
   const stored = readJson(SOUND_KEY);
-  return isKeyboardSound(stored) ? stored : DEFAULT_KEYBOARD_SOUND;
+  if (!isKeyboardSound(stored)) return DEFAULT_KEYBOARD_SOUND;
+  // Preferences saved before tone existed keep their other choices.
+  const { tone } = stored as Partial<KeyboardSoundPrefs>;
+  return {
+    enabled: stored.enabled,
+    volume: stored.volume,
+    tone:
+      typeof tone === "number" && tone >= 0 && tone <= 1
+        ? tone
+        : DEFAULT_KEYBOARD_SOUND.tone,
+  };
 }
 
 export function saveKeyboardSound(prefs: KeyboardSoundPrefs): boolean {

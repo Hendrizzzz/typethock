@@ -1,7 +1,7 @@
 # TypeThock typing contract
 
 Status: normative release-1 contract
-Last updated: 2026-08-03
+Last updated: 2026-12-22
 
 This document removes ambiguity from the keystroke-critical path. The reducer, browser input adapter, score calculator, API validator, and tests must all follow it.
 
@@ -80,7 +80,10 @@ Native browser events are translated outside the reducer:
   `Meta` shortcuts are not scored.
 - Key repeat generates repeated input events and is counted normally.
 - The adapter clears any incidental textarea value after handling input.
-- Clicking/tapping the prompt focuses the textarea. Blur never pauses elapsed time.
+- Clicking/tapping the prompt focuses the textarea. When the textarea loses focus
+  during a run, the clock pauses (`pausedAt`). The next accepted input, Backspace, or
+  composition start resumes it, and `startedAt` and `deadline` move forward by the time
+  away, so paused time never counts and never extends a test.
 - The restart action remains visible while ready or running. Plain `Tab` from
   the capture focuses it; `Enter` activates the native button and returns focus
   to a fresh typing capture.
@@ -101,7 +104,10 @@ The adapter has independent tests using realistic `InputEvent` and composition s
 - A time test stores `deadline = startedAt + modeValue * 1000`.
 - Before processing every input, the reducer/controller checks the timestamp. If `now >= deadline`, it completes at the exact deadline before considering the input. A character at equality is not accepted.
 - `requestAnimationFrame` and a timeout are wake-up/display mechanisms only. A delayed callback cannot extend a test.
-- Elapsed time continues while the tab is blurred/backgrounded. When execution resumes after the deadline, the test completes at the deadline.
+- A paused run ignores ticks. A run that was not paused still completes at its
+  deadline if execution resumes late.
+- Restarting a run with typed words offers Undo. Undo restores the paused run exactly,
+  including its settings.
 - Word tests have a 10-minute ceiling. At the ceiling they complete with the typed partial result and a `limit reached` status; the unfinished current word does not add missing characters unless the user explicitly committed it.
 
 ## Word and character semantics

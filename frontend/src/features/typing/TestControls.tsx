@@ -3,495 +3,504 @@ import {
   useId,
   useRef,
   useState,
+  type ReactNode,
   type RefObject,
-  type SyntheticEvent,
 } from "react";
 
-import { validateCustomText } from "./prompt";
-import { primeKeyboardSound, playKeystroke } from "./keyboardSound";
+import { Choice, Switch } from "../../ui/Choice";
+import { Icon } from "../../ui/Icon";
+import { CODE_LANGUAGES } from "./codeCorpus";
+import { playKeystroke, primeKeyboardSound } from "./keyboardSound";
+import type { Prefs } from "./prefs";
 import type { KeyboardSoundPrefs } from "./storage";
-import {
-  CODE_EXERCISE_COUNT,
-  CODE_LANGUAGES,
-  CODE_PATTERN_COUNT,
-  CODE_SCENARIO_COUNT,
-  codeLanguageLabel,
-} from "./codeCorpus";
 import {
   TIME_VALUES,
   WORD_VALUES,
   type CodeLanguage,
-  type ContentType,
   type TestConfig,
-  type TestMode,
-  type TypingLanguage,
 } from "./types";
 
+export type TestName = "time" | "words" | "quote" | "code" | "custom";
+const TEST_NAMES: readonly TestName[] = [
+  "time",
+  "words",
+  "quote",
+  "code",
+  "custom",
+];
+
 interface TestControlsProps {
+  /** The everyday test settings, even while something else is being typed. */
   config: TestConfig;
-  disabled: boolean;
-  onChange: (next: TestConfig, customText?: string) => void;
-  firstControlRef?: RefObject<HTMLButtonElement | null>;
-  /** Optional keyboard-sound preference state and its persistence sink. */
-  sound?: KeyboardSoundPrefs;
-  onSoundChange?: (next: KeyboardSoundPrefs) => void;
-  /** Reports whether the custom-text editor is open, so the page can hide
-      the prompt stage while the user composes their own text. */
-  onCustomEditorOpenChange?: (open: boolean) => void;
-}
-
-type ControlIconName =
-  | "time"
-  | "words"
-  | "quote"
-  | "code"
-  | "custom"
-  | "strict"
-  | "thock";
-
-function ControlIcon({ name }: { name: ControlIconName }) {
-  const props = {
-    width: 12,
-    height: 12,
-    viewBox: "0 0 24 24",
-    fill: "none",
-    stroke: "currentColor",
-    strokeWidth: 2,
-    strokeLinecap: "round",
-    strokeLinejoin: "round",
-    "aria-hidden": true,
-  } as const;
-  switch (name) {
-    case "time":
-      return (
-        <svg {...props}>
-          <circle cx="12" cy="12" r="9" />
-          <path d="M12 7v5l3 2" />
-        </svg>
-      );
-    case "words":
-      return (
-        <svg {...props}>
-          <path d="M4 19 12 4l8 15" />
-          <path d="M7 13h10" />
-        </svg>
-      );
-    case "quote":
-      return (
-        <svg {...props} fill="currentColor" stroke="none">
-          <path d="M4 5h7v7H7.5c0 2.6-1.1 4.3-3.5 5.4V5z" />
-          <path d="M13 5h7v7h-3.5c0 2.6-1.1 4.3-3.5 5.4V5z" />
-        </svg>
-      );
-    case "code":
-      return (
-        <svg {...props}>
-          <path d="m9 6-5 6 5 6" />
-          <path d="m15 6 5 6-5 6" />
-        </svg>
-      );
-    case "custom":
-      return (
-        <svg {...props}>
-          <path d="m4 20 1.2-4.2L16 5l3 3L8.2 18.8 4 20z" />
-        </svg>
-      );
-    case "strict":
-      return (
-        <svg {...props}>
-          <path d="M12 3 22 20H2L12 3z" />
-          <path d="M12 10v4" />
-          <path d="M12 17h.01" />
-        </svg>
-      );
-    case "thock":
-      return (
-        <svg {...props}>
-          <path d="M4 10v4h4l5 4V6L8 10H4z" />
-          <path d="M16.5 9.5a3.5 3.5 0 0 1 0 5" />
-        </svg>
-      );
-  }
-}
-
-function ControlGlyph({ glyph }: { glyph: string }) {
-  return (
-    <span className="control-glyph" aria-hidden="true">
-      {glyph}
-    </span>
-  );
+  /** Which test type reads as chosen; null during key practice. */
+  active: TestName | null;
+  prefs: Prefs;
+  sound: KeyboardSoundPrefs;
+  /** Fades the controls while someone is typing. */
+  quiet: boolean;
+  /** Keys being practiced, shown as a removable tag. */
+  practicing?: readonly string[] | undefined;
+  firstControlRef: RefObject<HTMLButtonElement | null>;
+  /** Starts a different kind of test. */
+  onTest: (next: TestConfig) => void;
+  /** Changes a setting of the test in front of the person. */
+  onConfig: (next: TestConfig, change?: Partial<Prefs>) => void;
+  onPrefs: (change: Partial<Prefs>) => void;
+  onSound: (next: KeyboardSoundPrefs) => void;
+  onCustom: () => void;
+  onStopPractice: () => void;
+  onOptionsOpen: (open: boolean) => void;
+  /** Hands focus back to typing after the panel closes from the keyboard. */
+  onDone: () => void;
+  /** A closing word for the options panel. */
+  footer?: ReactNode;
+  children: ReactNode;
 }
 
 export function TestControls({
   config,
-  disabled,
-  onChange,
-  firstControlRef,
+  active,
+  prefs,
   sound,
-  onSoundChange,
-  onCustomEditorOpenChange,
+  quiet,
+  practicing,
+  firstControlRef,
+  onTest,
+  onConfig,
+  onPrefs,
+  onSound,
+  onCustom,
+  onStopPractice,
+  onOptionsOpen,
+  onDone,
+  footer,
+  children,
 }: TestControlsProps) {
-  const editorErrorId = useId();
-  const customButtonRef = useRef<HTMLButtonElement>(null);
-  const editorRef = useRef<HTMLTextAreaElement>(null);
-  const [editorOpen, setEditorOpen] = useState(false);
-  const [customDraft, setCustomDraft] = useState("");
-  const [customError, setCustomError] = useState("");
-  const wordContent = !editorOpen && config.contentType === "words";
-  const codeContent = !editorOpen && config.contentType === "code";
-  // While the custom editor is open, custom is the active source in the UI;
-  // the config itself only switches once text is applied (a textless custom
-  // prompt cannot be generated).
-  const customActive = editorOpen || config.contentType === "custom";
-  const values = config.mode === "time" ? TIME_VALUES : WORD_VALUES;
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+  const areaRef = useRef<HTMLDivElement>(null);
+  const words = active === "time" || active === "words";
+  const untimed = prefs.noClock && active === "time";
+  const hasLanguage = words || active === "custom";
 
   useEffect(() => {
-    if (editorOpen) {
-      editorRef.current?.focus({ preventScroll: true });
-    }
-  }, [editorOpen]);
+    onOptionsOpen(open);
+  }, [onOptionsOpen, open]);
 
   useEffect(() => {
-    onCustomEditorOpenChange?.(editorOpen);
-  }, [editorOpen, onCustomEditorOpenChange]);
+    if (!open) return undefined;
+    // Clicking, tabbing, or typing anywhere else puts the panel away.
+    const closeFromOutside = (event: Event) => {
+      if (
+        event.target instanceof Node &&
+        areaRef.current?.contains(event.target) === false
+      ) {
+        setOpen(false);
+      }
+    };
+    // Listen ahead of the page: Escape here closes the panel, not the run.
+    const closeWithEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      onDone();
+    };
+    document.addEventListener("keydown", closeWithEscape, true);
+    document.addEventListener("pointerdown", closeFromOutside);
+    document.addEventListener("focusin", closeFromOutside);
+    return () => {
+      document.removeEventListener("keydown", closeWithEscape, true);
+      document.removeEventListener("pointerdown", closeFromOutside);
+      document.removeEventListener("focusin", closeFromOutside);
+    };
+  }, [onDone, open]);
 
-  const applyConfig = (next: TestConfig, nextCustomText?: string) => {
-    setEditorOpen(false);
-    setCustomError("");
-    if (nextCustomText === undefined) {
-      onChange(next);
+  const choose = (name: TestName) => {
+    if (name === "custom") {
+      onCustom();
+    } else if (name === "quote") {
+      onTest({ ...config, contentType: "quote" });
+    } else if (name === "code") {
+      onTest({ ...config, contentType: "code" });
     } else {
-      onChange(next, nextCustomText);
-    }
-  };
-
-  const setMode = (mode: TestMode) => {
-    applyConfig({
-      ...config,
-      contentType: "words",
-      mode,
-      modeValue: mode === "time" ? 30 : 25,
-    });
-  };
-
-  const setContent = (contentType: ContentType) => {
-    if (contentType === "custom") {
-      setCustomError("");
-      setEditorOpen(true);
-      return;
-    }
-    applyConfig({
-      ...config,
-      contentType,
-      mode: contentType === "quote" ? "words" : config.mode,
-      modeValue:
-        contentType === "quote"
-          ? config.modeValue
-          : config.mode === "time"
-            ? 30
-            : 25,
-      punctuation: contentType === "words" && config.punctuation,
-      numbers: contentType === "words" && config.numbers,
-      language: contentType === "quote" ? "en" : config.language,
-    });
-  };
-
-  const setLanguage = (language: TypingLanguage) => {
-    applyConfig({ ...config, language });
-  };
-
-  const setCodeLanguage = (codeLanguage: CodeLanguage) => {
-    applyConfig({ ...config, codeLanguage });
-  };
-
-  const closeEditor = () => {
-    setEditorOpen(false);
-    setCustomError("");
-    requestAnimationFrame(() => {
-      customButtonRef.current?.focus({ preventScroll: true });
-    });
-  };
-
-  const applyCustomText = (
-    event: SyntheticEvent<HTMLFormElement, SubmitEvent>,
-  ) => {
-    event.preventDefault();
-    const validation = validateCustomText(customDraft);
-    if (!validation.ok) {
-      setCustomError(validation.message);
-      return;
-    }
-    applyConfig(
-      {
+      const lengths: readonly number[] =
+        name === "time" ? TIME_VALUES : WORD_VALUES;
+      const unchanged =
+        config.mode === name && lengths.includes(config.modeValue);
+      onTest({
         ...config,
-        contentType: "custom",
-        mode: "words",
-        modeValue: validation.words.length,
-        punctuation: false,
-        numbers: false,
-      },
-      validation.text,
-    );
-    setEditorOpen(false);
-    setCustomError("");
+        contentType: "words",
+        mode: name,
+        modeValue: unchanged ? config.modeValue : name === "time" ? 30 : 25,
+      });
+    }
+  };
+
+  // Anything switched on stays readable while the panel is closed.
+  const switchedOn = [
+    hasLanguage && config.language === "es" ? "Spanish" : "",
+    words && config.punctuation ? "punctuation" : "",
+    words && config.numbers ? "numbers" : "",
+    prefs.lowercase && active !== "code" ? "lowercase" : "",
+    config.errorPolicy === "strict" ? "fix mistakes" : "",
+    prefs.noClock && words ? "no clock" : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
+
+  const toggleSound = () => {
+    const next = { ...sound, enabled: !sound.enabled };
+    onSound(next);
+    if (next.enabled) {
+      primeKeyboardSound();
+      playKeystroke("key", next.volume, next.tone);
+    }
   };
 
   return (
-    <div className="test-controls" aria-label="Test configuration">
-      <fieldset className="control-group" data-control-label="source">
-        <legend className="sr-only">Text source</legend>
-        {(["words", "quote", "code"] as const).map((contentType) => (
-          <button
-            type="button"
-            ref={contentType === "words" ? firstControlRef : undefined}
-            key={contentType}
-            disabled={disabled}
-            aria-pressed={!editorOpen && config.contentType === contentType}
-            onClick={() => {
-              setContent(contentType);
-            }}
-          >
-            <ControlIcon name={contentType} />
-            {contentType}
-          </button>
-        ))}
-        <button
-          ref={customButtonRef}
-          type="button"
-          disabled={disabled}
-          aria-expanded={editorOpen}
-          aria-controls="custom-text-editor"
-          aria-pressed={customActive}
-          onClick={() => {
-            setContent("custom");
-          }}
-        >
-          <ControlIcon name="custom" />
-          custom
-        </button>
-      </fieldset>
-
-      {wordContent ? (
-        <>
-          <span className="control-divider" aria-hidden="true" />
-          <fieldset className="control-group" data-control-label="measure">
-            <legend className="sr-only">Test limit</legend>
-            {(["time", "words"] as const).map((mode) => (
-              <button
-                type="button"
-                key={mode}
-                disabled={disabled}
-                aria-pressed={config.mode === mode}
-                onClick={() => {
-                  setMode(mode);
-                }}
-              >
-                <ControlIcon name={mode} />
-                {mode}
-              </button>
-            ))}
-          </fieldset>
-          <fieldset className="control-group" data-control-label="length">
-            <legend className="sr-only">
-              {config.mode === "time" ? "Seconds" : "Word count"}
-            </legend>
-            {values.map((value) => (
-              <button
-                type="button"
-                key={value}
-                disabled={disabled}
-                aria-pressed={config.modeValue === value}
-                onClick={() => {
-                  applyConfig({ ...config, modeValue: value });
-                }}
-              >
-                {value}
-              </button>
-            ))}
-          </fieldset>
-        </>
-      ) : null}
-
-      {codeContent ? (
-        <>
-          <span className="control-divider" aria-hidden="true" />
-          <label className="code-language-control" data-control-label="language">
-            <span className="sr-only">Code language</span>
-            <select
-              aria-label="Code language"
-              disabled={disabled}
-              value={config.codeLanguage ?? "python3"}
-              onChange={(event) => {
-                setCodeLanguage(event.currentTarget.value as CodeLanguage);
+    <div className="controls" ref={areaRef}>
+      <div
+        className={quiet ? "bar is-quiet" : "bar"}
+        role="group"
+        aria-label="Test settings"
+      >
+        <div className="keys" role="group" aria-label="Test type">
+          {TEST_NAMES.map((name) => (
+            <button
+              type="button"
+              key={name}
+              ref={
+                name === active || (active === null && name === "time")
+                  ? firstControlRef
+                  : undefined
+              }
+              aria-pressed={name === active}
+              onClick={() => {
+                choose(name);
               }}
             >
-              {CODE_LANGUAGES.map((language) => (
-                <option key={language.id} value={language.id}>
-                  {language.label}
-                </option>
-              ))}
-            </select>
-            <span className="code-corpus-size">
-              {(CODE_EXERCISE_COUNT / CODE_LANGUAGES.length).toLocaleString(
-                "en-US",
-              )}{" "}
-              {codeLanguageLabel(config.codeLanguage ?? "python3")} drills ·{" "}
-              {CODE_PATTERN_COUNT} concepts · {CODE_SCENARIO_COUNT} contexts
-            </span>
-          </label>
-        </>
-      ) : null}
-
-      {config.contentType === "words" ||
-      config.contentType === "custom" ? (
-        <>
-          <span className="control-divider" aria-hidden="true" />
-          <fieldset className="control-group" data-control-label="language">
-            <legend className="sr-only">Language</legend>
-            {(["en", "es"] as const).map((language) => (
-              <button
-                type="button"
-                key={language}
-                disabled={disabled}
-                aria-label={language === "en" ? "English" : "Spanish"}
-                aria-pressed={config.language === language}
-                onClick={() => {
-                  setLanguage(language);
-                }}
-              >
-                {language}
-              </button>
-            ))}
-          </fieldset>
-        </>
-      ) : null}
-
-      {wordContent ? (
-        <fieldset className="control-group control-group--modifiers" data-control-label="include">
-          <legend className="sr-only">Word modifiers</legend>
-          <button
-            type="button"
-            disabled={disabled}
-            aria-pressed={config.punctuation}
-            onClick={() => {
-              applyConfig({
-                ...config,
-                punctuation: !config.punctuation,
-              });
-            }}
-          >
-            <ControlGlyph glyph="@" />
-            punctuation
-          </button>
-          <button
-            type="button"
-            disabled={disabled}
-            aria-pressed={config.numbers}
-            onClick={() => {
-              applyConfig({ ...config, numbers: !config.numbers });
-            }}
-          >
-            <ControlGlyph glyph="#" />
-            numbers
-          </button>
-        </fieldset>
-      ) : null}
-
-      <span className="control-divider" aria-hidden="true" />
-      <fieldset className="control-group" data-control-label="errors">
-        <legend className="sr-only">Error behavior</legend>
-        <button
-          type="button"
-          disabled={disabled}
-          aria-pressed={config.errorPolicy === "strict"}
-          onClick={() => {
-            applyConfig({
-              ...config,
-              errorPolicy:
-                config.errorPolicy === "strict" ? "normal" : "strict",
-            });
-          }}
-        >
-          <ControlIcon name="strict" />
-          strict
-        </button>
-      </fieldset>
-
-      {sound && onSoundChange ? (
-        <fieldset className="control-group control-group--sound" data-control-label="sound">
-          <legend className="sr-only">Keyboard sound</legend>
-          <button
-            type="button"
-            // Deliberately usable mid-test: muting never touches test state.
-            aria-pressed={sound.enabled}
-            aria-label={`Thock keyboard sound ${sound.enabled ? "on" : "off"}`}
-            onClick={() => {
-              const next = { ...sound, enabled: !sound.enabled };
-              onSoundChange(next);
-              if (next.enabled) {
-                primeKeyboardSound();
-                playKeystroke("key", next.volume);
-              }
-            }}
-          >
-            <ControlIcon name="thock" />
-            thock
-          </button>
-          {sound.enabled ? (
-            <input
-              type="range"
-              min={0}
-              max={1}
-              step={0.05}
-              value={sound.volume}
-              aria-label="Thock volume"
-              onChange={(event) => {
-                const next = {
-                  ...sound,
-                  volume: Number(event.currentTarget.value),
-                };
-                onSoundChange(next);
-                playKeystroke("key", next.volume);
-              }}
-            />
-          ) : null}
-        </fieldset>
-      ) : null}
-
-      {editorOpen ? (
-        <form
-          id="custom-text-editor"
-          className="custom-text-editor"
-          onSubmit={applyCustomText}
-        >
-          <label htmlFor="custom-text">Your practice text</label>
-          <textarea
-            ref={editorRef}
-            id="custom-text"
-            rows={5}
-            maxLength={2_000}
-            value={customDraft}
-            onChange={(event) => {
-              setCustomDraft(event.currentTarget.value);
-              if (customError) setCustomError("");
+              {name}
+            </button>
+          ))}
+        </div>
+        {words && !untimed ? (
+          <Choice
+            label={config.mode === "time" ? "Seconds" : "Number of words"}
+            value={config.modeValue}
+            options={(config.mode === "time" ? TIME_VALUES : WORD_VALUES).map(
+              (value) => ({ value }),
+            )}
+            onChange={(modeValue) => {
+              onConfig({ ...config, modeValue });
             }}
           />
-          <div className="custom-editor-meta">
-            <span>{String(customDraft.length)}/2000</span>
-          </div>
-          {customError ? (
-            <p id={editorErrorId} className="field-error" role="alert">
-              {customError}
-            </p>
-          ) : null}
-          <div className="custom-editor-actions">
-            <button type="submit">use text</button>
-            <button type="button" onClick={closeEditor}>
-              cancel
+        ) : null}
+        {active === "quote" ? (
+          <Choice
+            label="Which quote"
+            value={prefs.quotePick}
+            options={[{ value: "today" }, { value: "short" }, { value: "long" }]}
+            onChange={(quotePick) => {
+              onConfig(config, { quotePick });
+            }}
+          />
+        ) : null}
+        {active === "code" ? (
+          <>
+            <div className="keys">
+              <select
+                aria-label="Code language"
+                value={config.codeLanguage ?? "python3"}
+                onChange={(event) => {
+                  onConfig({
+                    ...config,
+                    codeLanguage: event.currentTarget.value as CodeLanguage,
+                  });
+                }}
+              >
+                {CODE_LANGUAGES.map((language) => (
+                  <option key={language.id} value={language.id}>
+                    {language.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <Choice
+              label="What to type"
+              value={prefs.codePick}
+              options={[
+                { value: "real", name: "real code" },
+                { value: "symbols" },
+              ]}
+              onChange={(codePick) => {
+                onConfig(config, { codePick });
+              }}
+            />
+          </>
+        ) : null}
+        {practicing === undefined ? null : (
+          <div className="keys" role="group" aria-label="Key practice">
+            <span className="tag">practice: {practicing.join(" ")}</span>
+            <button
+              type="button"
+              aria-label="Stop practicing"
+              onClick={onStopPractice}
+            >
+              <Icon name="close" size={16} />
             </button>
           </div>
-        </form>
+        )}
+        <div className="keys" role="group" aria-label="More">
+          <button
+            type="button"
+            aria-pressed={sound.enabled}
+            onClick={() => {
+              toggleSound();
+              onDone();
+            }}
+          >
+            sound
+          </button>
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={open ? panelId : undefined}
+            onClick={() => {
+              setOpen(!open);
+              if (open) onDone();
+            }}
+          >
+            options
+            {switchedOn === "" ? null : (
+              <span className="switched-on"> {switchedOn}</span>
+            )}
+          </button>
+        </div>
+      </div>
+      {open ? (
+        <div
+          id={panelId}
+          className="options"
+          role="group"
+          aria-label="Options"
+        >
+          <div className="options-head">
+            <strong>Options</strong>
+            <button
+              type="button"
+              aria-label="Close options"
+              onClick={() => {
+                setOpen(false);
+                onDone();
+              }}
+            >
+              <Icon name="close" size={22} />
+            </button>
+          </div>
+          <section>
+            <h2>What you type</h2>
+            {hasLanguage ? (
+              <div className="option">
+                <span>language</span>
+                <Choice
+                  label="Language"
+                  value={config.language}
+                  options={[
+                    { value: "en", name: "English" },
+                    { value: "es", name: "Spanish" },
+                  ]}
+                  onChange={(language) => {
+                    onConfig({ ...config, language });
+                  }}
+                />
+              </div>
+            ) : null}
+            {words ? (
+              <>
+                <Switch
+                  label="punctuation"
+                  hint="Commas, periods, and capitals"
+                  on={config.punctuation}
+                  onChange={(punctuation) => {
+                    onConfig({ ...config, punctuation });
+                  }}
+                />
+                <Switch
+                  label="numbers"
+                  hint="Mixes in digits"
+                  on={config.numbers}
+                  onChange={(numbers) => {
+                    onConfig({ ...config, numbers });
+                  }}
+                />
+              </>
+            ) : null}
+            {active === "code" ? null : (
+              <Switch
+                label="lowercase only"
+                hint="No Shift key needed"
+                on={prefs.lowercase}
+                onChange={(lowercase) => {
+                  onConfig(config, { lowercase });
+                }}
+              />
+            )}
+            <Switch
+              label="fix mistakes first"
+              hint="Text stays wrong until you correct it"
+              on={config.errorPolicy === "strict"}
+              onChange={(strict) => {
+                onConfig({
+                  ...config,
+                  errorPolicy: strict ? "strict" : "normal",
+                });
+              }}
+            />
+          </section>
+          <section>
+            <h2>What you see</h2>
+            <Switch
+              label="keyboard"
+              needsBoard
+              hint="Shows the next key. Steps aside when you type quickly"
+              on={prefs.keyboard}
+              onChange={(keyboard) => {
+                onPrefs({ keyboard });
+              }}
+            />
+            <Switch
+              label="live speed"
+              hint="Shows your words per minute (wpm) as you type"
+              on={prefs.liveSpeed}
+              onChange={(liveSpeed) => {
+                onPrefs({ liveSpeed });
+              }}
+            />
+            <Switch
+              label="finger colors"
+              needsBoard
+              hint="A hint, never a rule"
+              on={prefs.fingerColors}
+              onChange={(fingerColors) => {
+                onPrefs({ fingerColors });
+              }}
+            />
+            <Switch
+              label="your best run"
+              hint="A small mark to race against"
+              on={prefs.raceBest}
+              onChange={(raceBest) => {
+                onPrefs({ raceBest });
+              }}
+            />
+            <Switch
+              label="bigger text"
+              hint="Larger words and wider spacing"
+              on={prefs.biggerText}
+              onChange={(biggerText) => {
+                onPrefs({ biggerText });
+              }}
+            />
+            <Switch
+              label="gliding cursor"
+              hint="Slides from letter to letter"
+              on={prefs.glidingCursor}
+              onChange={(glidingCursor) => {
+                onPrefs({ glidingCursor });
+              }}
+            />
+          </section>
+          <section>
+            <h2>How it feels</h2>
+            <Switch
+              label="no clock"
+              hint="Take your time. Accuracy comes first"
+              on={prefs.noClock}
+              onChange={(noClock) => {
+                onConfig(config, { noClock });
+              }}
+            />
+            <Switch
+              label="ignore double taps"
+              hint="For shaky hands"
+              on={prefs.ignoreDoubleTaps}
+              onChange={(ignoreDoubleTaps) => {
+                onPrefs({ ignoreDoubleTaps });
+              }}
+            />
+            <Switch
+              label="key sound"
+              hint="Off until you turn it on"
+              on={sound.enabled}
+              onChange={toggleSound}
+            />
+            {sound.enabled ? (
+              <>
+                <Slider
+                  label="tone"
+                  low="deep"
+                  high="sharp"
+                  value={sound.tone}
+                  onChange={(tone) => {
+                    onSound({ ...sound, tone });
+                    playKeystroke("key", sound.volume, tone);
+                  }}
+                />
+                <Slider
+                  label="volume"
+                  low="low"
+                  high="high"
+                  value={sound.volume}
+                  onChange={(volume) => {
+                    onSound({ ...sound, volume });
+                    playKeystroke("key", volume, sound.tone);
+                  }}
+                />
+              </>
+            ) : null}
+          </section>
+          <p className="soft">
+            Changes to how things look never restart your test. {footer}
+          </p>
+        </div>
       ) : null}
+      {children}
     </div>
+  );
+}
+
+function Slider({
+  label,
+  low,
+  high,
+  value,
+  onChange,
+}: {
+  label: string;
+  low: string;
+  high: string;
+  value: number;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <label className="option">
+      <span>{label}</span>
+      <span className="slider">
+        <span aria-hidden="true">{low}</span>
+        <input
+          type="range"
+          aria-label={label}
+          min={0}
+          max={1}
+          step={0.05}
+          value={value}
+          onChange={(event) => {
+            onChange(Number(event.currentTarget.value));
+          }}
+        />
+        <span aria-hidden="true">{high}</span>
+      </span>
+    </label>
   );
 }

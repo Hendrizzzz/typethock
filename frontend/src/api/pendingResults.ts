@@ -19,6 +19,8 @@ const KEY = "typethock.pending-account-results.v2";
 const LEGACY_KEY = "typethock.pending-account-results.v1";
 const MAX_PENDING = 20;
 const MAX_TOTAL_PENDING = 100;
+/** Sent after the account service answers, so waiting results can follow. */
+export const SERVER_REACHED_EVENT = "typethock:server-reached";
 export const PENDING_RESULTS_CHANGED_EVENT = "typethock:pending-results-changed";
 export type QueueOutcome = "queued" | "duplicate" | "full" | "unavailable";
 
@@ -124,41 +126,41 @@ export function queueAccountResult(
     : "unavailable";
 }
 
+/** Reads the queue again first, because runs may finish during a request. */
+function removePending(ownerId: string, clientResultId: string): void {
+  const store = read();
+  write({
+    version: 2,
+    entries: store.entries.filter(
+      (entry) =>
+        entry.ownerId !== ownerId ||
+        entry.result.clientResultId !== clientResultId,
+    ),
+  });
+}
+
 export async function flushAccountResults(
   ownerId: string,
   save: (result: TypingResult) => Promise<unknown>,
 ): Promise<{ saved: number; discarded: number }> {
-  const store = read();
-  const matching = store.entries
-    .filter((entry) => entry.ownerId === ownerId)
+  const waiting = read()
+    .entries.filter((entry) => entry.ownerId === ownerId)
     .reverse();
   let saved = 0;
   let discarded = 0;
-  for (const entry of matching) {
+  for (const { result } of waiting) {
     try {
-      await save(entry.result);
-      store.entries = store.entries.filter(
-        (candidate) =>
-          !(
-            candidate.ownerId === ownerId &&
-            candidate.result.clientResultId === entry.result.clientResultId
-          ),
-      );
+      await save(result);
       saved += 1;
     } catch (error) {
       if (isRetryableApiError(error)) {
         break;
       }
-      store.entries = store.entries.filter(
-        (candidate) =>
-          !(
-            candidate.ownerId === ownerId &&
-            candidate.result.clientResultId === entry.result.clientResultId
-          ),
-      );
       discarded += 1;
     }
+    removePending(ownerId, result.clientResultId);
   }
-  write(store);
+  // Rewriting also drops entries that could not be read.
+  write(read());
   return { saved, discarded };
 }

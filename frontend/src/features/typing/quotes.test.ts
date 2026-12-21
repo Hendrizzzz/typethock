@@ -141,6 +141,6 @@ describe("quote corpus", () => {
   });
 
   it("pins the complete quote-v3 semantic corpus", () => {
-    expect(corpusFingerprint()).toBe("72e006b0");
+    expect(corpusFingerprint()).toBe("ec211c6c");
   });
 });

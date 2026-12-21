@@ -1,6 +1,5 @@
-import "@fontsource-variable/newsreader";
-import "@fontsource-variable/public-sans";
-import "@fontsource-variable/roboto-mono";
+import "@fontsource-variable/onest";
+import "@fontsource-variable/red-hat-mono";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 

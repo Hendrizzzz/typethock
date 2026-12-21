@@ -412,7 +412,13 @@ function referenceStep(
   prompt: Prompt,
 ): ReferenceState {
   if (action.type === "restart") return referenceState();
-  if (action.type === "extendPrompt") return state;
+  if (
+    action.type === "extendPrompt" ||
+    action.type === "pause" ||
+    action.type === "restore"
+  ) {
+    return state;
+  }
   const now = action.now;
   if (
     state.status === "running" &&

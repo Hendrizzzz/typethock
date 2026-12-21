@@ -134,11 +134,30 @@ const PromptWord = memo(function PromptWord({
   );
 });
 
+/** Which letter is this many characters into the prompt? */
+function placeAt(
+  { prompt }: TypingState,
+  characters: number | null,
+): { word: number; letter: number } | null {
+  if (characters === null) return null;
+  let left = Math.floor(characters);
+  for (const [index, word] of prompt.words.entries()) {
+    const length = segmentGraphemes(word, prompt.language).length + 1;
+    if (left < length) return { word: index, letter: left };
+    left -= length;
+  }
+  return null;
+}
+
 interface PromptViewProps {
   state: TypingState;
   captureRef: RefObject<HTMLTextAreaElement | null>;
   captureFocused: boolean;
   compositionText: string;
+  /** Slides the cursor between letters instead of jumping. */
+  glide?: boolean;
+  /** Characters the rival has typed by now; null when not racing. */
+  rivalCharacters?: number | null;
 }
 
 export function PromptView({
@@ -146,7 +165,10 @@ export function PromptView({
   captureRef,
   captureFocused,
   compositionText,
+  glide = true,
+  rivalCharacters = null,
 }: PromptViewProps) {
+  const rivalRef = useRef<HTMLSpanElement>(null);
   const promptWindowRef = useRef<HTMLSpanElement>(null);
   const visualCaretRef = useRef<HTMLSpanElement>(null);
   const visualCaretPositionedRef = useRef(false);
@@ -386,6 +408,39 @@ export function PromptView({
     visibleWindowStart,
   ]);
 
+  const rivalPlace = placeAt(state, rivalCharacters);
+  const rivalWord = rivalPlace?.word ?? -1;
+  const rivalLetter = rivalPlace?.letter ?? 0;
+
+  useLayoutEffect(() => {
+    const windowElement = promptWindowRef.current;
+    const mark = rivalRef.current;
+    if (windowElement === null || mark === null) return;
+    const word =
+      rivalWord < 0
+        ? null
+        : windowElement.querySelector<HTMLElement>(
+            `[data-prompt-index="${String(rivalWord)}"]`,
+          );
+    if (word === null) {
+      mark.dataset.visible = "false";
+      return;
+    }
+    const letters = word.querySelectorAll<HTMLElement>(".prompt-slot");
+    const letter = letters[rivalLetter];
+    const bounds = (letter ?? word).getBoundingClientRect();
+    const viewport = windowElement.getBoundingClientRect();
+    const x =
+      (letter === undefined ? bounds.right : bounds.left) - viewport.left;
+    const y = bounds.bottom - viewport.top + windowElement.scrollTop;
+    // Jump between lines; only glide along one.
+    mark.classList.toggle("is-animated", mark.dataset.line === String(y));
+    mark.dataset.line = String(y);
+    mark.style.setProperty("--caret-x", `${String(x)}px`);
+    mark.style.setProperty("--caret-y", `${String(y)}px`);
+    mark.dataset.visible = "true";
+  }, [rivalLetter, rivalWord, visibleWindowStart, state.wordIndex]);
+
   return (
     <button
       type="button"
@@ -415,7 +470,15 @@ export function PromptView({
           ref={visualCaretRef}
           className="typing-caret-visual"
           data-visible="false"
+          data-glide={glide}
         />
+        {rivalCharacters === null ? null : (
+          <span
+            ref={rivalRef}
+            className="rival-mark"
+            data-visible="false"
+          />
+        )}
         {words.map((target, offset) => {
           const absoluteIndex = visibleWindowStart + offset;
           const codeMode = state.config.contentType === "code";
@@ -485,18 +548,6 @@ export function PromptView({
             </Fragment>
           );
         })}
-        {state.config.contentType === "code"
-          ? Array.from({ length: 14 }, (_, offset) => (
-              <span
-                className="prompt-code-row prompt-code-row--filler"
-                key={`filler-${String(offset)}`}
-              >
-                <span className="prompt-code-line-number">
-                  {String(state.prompt.words.length + offset + 1)}
-                </span>
-              </span>
-            ))
-          : null}
       </span>
     </button>
   );

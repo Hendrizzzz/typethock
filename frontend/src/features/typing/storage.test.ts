@@ -192,9 +192,20 @@ describe("typing local storage", () => {
         mode: "time",
         modeValue: 15,
         durationMs: 15_000,
+        typedCharacters: 5,
         completionReason: "time",
       }),
     ).toBe(true);
+    // One stray key is not a typing test, however long the clock ran.
+    expect(
+      isResultSaveEligible({
+        ...tooShort,
+        mode: "time",
+        modeValue: 15,
+        durationMs: 15_000,
+        completionReason: "time",
+      }),
+    ).toBe(false);
   });
 
   it("reports unavailable storage without throwing", () => {
@@ -584,7 +595,7 @@ describe("keyboard sound preferences", () => {
   });
 
   it("round trips valid preferences", () => {
-    const prefs = { enabled: true, volume: 0.35 };
+    const prefs = { enabled: true, volume: 0.35, tone: 0.8 };
     expect(saveKeyboardSound(prefs)).toBe(true);
     expect(loadKeyboardSound()).toEqual(prefs);
   });

@@ -1,10 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
+import { Link, useNavigate } from "react-router";
 
 import {
   loadAccountResults,
   loadAccountSummary,
-  type ResultRecord,
   type ResultSummary,
 } from "../../api/client";
 import {
@@ -12,177 +17,80 @@ import {
   loadPendingAccountResults,
   PENDING_RESULTS_CHANGED_EVENT,
 } from "../../api/pendingResults";
+import { Choice } from "../../ui/Choice";
 import { useAuth } from "../account/auth-context";
-import { PaceChart } from "../typing/PaceChart";
+import { setIntent } from "../practice/intent";
+import {
+  easierKeys,
+  loadRunDetails,
+  practiceDays,
+  routineDone,
+  ROUTINE_STEPS,
+  weakKeys,
+} from "../practice/practiceStore";
+import { keyName } from "../practice/runDetail";
+import { Keyboard } from "../typing/Keyboard";
+import { GOAL_MINUTES, usePrefs } from "../typing/prefs";
 import {
   hasLegacyGuestResults,
   loadGuestResults,
+  loadTestConfig,
 } from "../typing/storage";
 import type { TypingResult } from "../typing/types";
-import { codeLanguageLabel } from "../typing/codeCorpus";
+import { Calendar } from "./Calendar";
+import { daysThisMonth, minutesToday } from "./practiceCalendar";
+import { MiniKeys, RecentTests } from "./RecentTests";
+import { bestAmong, recordKey, testGroups, trendAnswer } from "./records";
+import { addToSummary, EMPTY_SUMMARY } from "./summary";
+import { TrendKeys } from "./TrendKeys";
 
 const EMPTY_RESULTS: readonly TypingResult[] = [];
-const EMPTY_SUMMARY: ResultSummary = {
-  totalRuns: 0,
-  totalPracticeMs: 0,
-  highestWpm: 0,
-  averageAccuracy: 0,
-  records: [],
-};
+/** An account keeps at most 100 results, so this reads them all. */
+const MAX_PAGES = 10;
+const ROUTINE = ["Type the quote of the day", "Race your best", "Practice"];
 
 interface HistorySnapshot {
   ownerKey: string;
-  results: TypingResult[];
+  results: readonly TypingResult[];
   summary: ResultSummary;
-  cursor?: string;
-  state: "loading" | "ready" | "error";
+  state: "ready" | "error";
 }
 
-function formatMode(result: TypingResult): string {
-  const modifiers = [
-    result.contentType === result.mode ? "" : result.contentType,
-    result.codeLanguage === undefined
-      ? ""
-      : codeLanguageLabel(result.codeLanguage),
-    result.language === "es" ? "español" : "",
-    result.errorPolicy === "strict" ? "strict" : "",
-    result.punctuation ? "punctuation" : "",
-    result.numbers ? "numbers" : "",
-  ].filter(Boolean);
-  const limit =
-    result.contentType === "words"
-      ? [result.mode, String(result.modeValue)]
-      : [
-          `${String(result.modeValue)} ${result.contentType === "code" ? "lines" : "words"}`,
-        ];
-  return [...limit, ...modifiers].join(" · ");
-}
-
-function recordKey(result: TypingResult): string {
-  return [
-    result.mode,
-    String(result.modeValue),
-    String(result.punctuation),
-    String(result.numbers),
-    result.contentType,
-    result.language,
-    result.codeLanguage ?? "",
-    result.wordListVersion,
-    result.errorPolicy,
-  ].join(":");
-}
-
-function isBetterRecord(candidate: TypingResult, current: TypingResult): boolean {
-  return (
-    candidate.wpm > current.wpm ||
-    (candidate.wpm === current.wpm &&
-      (candidate.accuracy > current.accuracy ||
-        (candidate.accuracy === current.accuracy &&
-          candidate.completedAt < current.completedAt)))
-  );
-}
-
-function summarize(results: readonly TypingResult[]): ResultSummary {
-  const records = new Map<string, TypingResult>();
-  for (const result of results) {
-    const key = recordKey(result);
-    const current = records.get(key);
-    if (current === undefined || isBetterRecord(result, current)) {
-      records.set(key, result);
-    }
+function formatPractice(durationMs: number): string {
+  const minutes = Math.round(durationMs / 60_000);
+  if (minutes < 1) return "less than a minute";
+  if (minutes < 60) {
+    return minutes === 1 ? "1 minute" : `${String(minutes)} minutes`;
   }
-  return {
-    totalRuns: results.length,
-    totalPracticeMs: results.reduce(
-      (total, result) => total + result.durationMs,
-      0,
-    ),
-    highestWpm: results.reduce(
-      (highest, result) => Math.max(highest, result.wpm),
-      0,
-    ),
-    averageAccuracy:
-      results.length === 0
-        ? 0
-        : results.reduce((total, result) => total + result.accuracy, 0) /
-          results.length,
-    records: [...records.values()].map((result) => ({
-      key: {
-        mode: result.mode,
-        modeValue: result.modeValue,
-        punctuation: result.punctuation,
-        numbers: result.numbers,
-        contentType: result.contentType,
-        language: result.language,
-        wordListVersion: result.wordListVersion,
-        ...(result.codeLanguage === undefined
-          ? {}
-          : { codeLanguage: result.codeLanguage }),
-        errorPolicy: result.errorPolicy,
-      },
-      result,
-    })),
-  };
+  const hours = Math.floor(minutes / 60);
+  return `${hours === 1 ? "1 hour" : `${String(hours)} hours`} ${String(minutes % 60)} minutes`;
 }
 
-function withPending(
-  base: ResultSummary,
-  pending: readonly TypingResult[],
-): ResultSummary {
-  if (pending.length === 0) {
-    return base;
+async function loadEveryAccountResult(): Promise<TypingResult[]> {
+  const results: TypingResult[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const next = await loadAccountResults(cursor);
+    results.push(...next.items);
+    cursor = next.nextCursor;
+    if (cursor === undefined) break;
   }
-  const totalRuns = base.totalRuns + pending.length;
-  const accuracyTotal =
-    base.averageAccuracy * base.totalRuns +
-    pending.reduce((total, result) => total + result.accuracy, 0);
-  const records = new Map<string, ResultRecord>(
-    base.records.map((record) => [recordKey(record.result), record]),
-  );
-  for (const result of pending) {
-    const key = recordKey(result);
-    const current = records.get(key);
-    if (current === undefined || isBetterRecord(result, current.result)) {
-      records.set(key, {
-        key: {
-          mode: result.mode,
-          modeValue: result.modeValue,
-          punctuation: result.punctuation,
-          numbers: result.numbers,
-          contentType: result.contentType,
-          language: result.language,
-          wordListVersion: result.wordListVersion,
-          ...(result.codeLanguage === undefined
-            ? {}
-            : { codeLanguage: result.codeLanguage }),
-          errorPolicy: result.errorPolicy,
-        },
-        result,
-      });
-    }
-  }
-  return {
-    totalRuns,
-    totalPracticeMs:
-      base.totalPracticeMs +
-      pending.reduce((total, result) => total + result.durationMs, 0),
-    highestWpm: pending.reduce(
-      (highest, result) => Math.max(highest, result.wpm),
-      base.highestWpm,
-    ),
-    averageAccuracy: accuracyTotal / totalRuns,
-    records: [...records.values()],
-  };
+  return results;
 }
 
 export function HistoryPage() {
   const auth = useAuth();
-  const ownerKey =
-    auth.user?.id ?? (auth.status === "loading" ? "loading" : "guest");
+  const navigate = useNavigate();
+  const [prefs, updatePrefs] = usePrefs();
+  const ownerKey = auth.user?.id ?? "guest";
   const requestSequence = useRef(0);
   const [pendingRevision, setPendingRevision] = useState(0);
   const [reloadRevision, setReloadRevision] = useState(0);
   const [history, setHistory] = useState<HistorySnapshot | null>(null);
+  const [now] = useState(() => new Date());
+  const [groupKey, setGroupKey] = useState<string | null>(null);
+  const [choosingGoal, setChoosingGoal] = useState(false);
+  const goalButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const refreshPending = () => setPendingRevision((revision) => revision + 1);
@@ -191,92 +99,27 @@ export function HistoryPage() {
       window.removeEventListener(PENDING_RESULTS_CHANGED_EVENT, refreshPending);
   }, []);
 
-  const loadMore = useCallback(
-    (nextCursor: string) => {
-      if (auth.user === null) {
-        return;
-      }
-      const requestId = ++requestSequence.current;
-      const loadingOwner = auth.user.id;
-      setHistory((current) =>
-        current?.ownerKey === loadingOwner
-          ? { ...current, state: "loading" }
-          : current,
-      );
-      void loadAccountResults(nextCursor).then(
-        (page) => {
-          if (requestSequence.current !== requestId) {
-            return;
-          }
-          setHistory((current) => ({
-            ownerKey: loadingOwner,
-            results:
-              current?.ownerKey === loadingOwner
-                ? [...current.results, ...page.items]
-                : page.items,
-            summary:
-              current?.ownerKey === loadingOwner
-                ? current.summary
-                : EMPTY_SUMMARY,
-            ...(page.nextCursor === undefined
-              ? {}
-              : { cursor: page.nextCursor }),
-            state: "ready",
-          }));
-        },
-        () => {
-          if (requestSequence.current === requestId) {
-            setHistory((current) =>
-              current?.ownerKey === loadingOwner
-                ? { ...current, state: "error" }
-                : {
-                    ownerKey: loadingOwner,
-                    results: [],
-                    summary: EMPTY_SUMMARY,
-                    state: "error",
-                  },
-            );
-          }
-        },
-      );
-    },
-    [auth.user],
-  );
-
   useEffect(() => {
-    if (auth.status === "loading") {
-      return;
-    }
     const requestId = ++requestSequence.current;
-    const loadingOwner = ownerKey;
     const source =
       auth.user === null
         ? Promise.resolve().then(() => {
             const results = loadGuestResults();
-            return {
-              page: { items: results, nextCursor: undefined },
-              summary: summarize(results),
-            };
+            return { results, summary: addToSummary(EMPTY_SUMMARY, results) };
           })
-        : Promise.all([loadAccountResults(), loadAccountSummary()]).then(
-            ([page, summary]) => ({ page, summary }),
+        : Promise.all([loadEveryAccountResult(), loadAccountSummary()]).then(
+            ([results, summary]) => ({ results, summary }),
           );
     void source.then(
-      ({ page, summary }) => {
+      ({ results, summary }) => {
         if (requestSequence.current === requestId) {
-          setHistory({
-            ownerKey: loadingOwner,
-            results: page.items,
-            summary,
-            ...(page.nextCursor === undefined ? {} : { cursor: page.nextCursor }),
-            state: "ready",
-          });
+          setHistory({ ownerKey, results, summary, state: "ready" });
         }
       },
       () => {
         if (requestSequence.current === requestId) {
           setHistory({
-            ownerKey: loadingOwner,
+            ownerKey,
             results: [],
             summary: EMPTY_SUMMARY,
             state: "error",
@@ -289,34 +132,28 @@ export function HistoryPage() {
         requestSequence.current += 1;
       }
     };
-  }, [auth.status, auth.user, ownerKey, reloadRevision]);
+  }, [auth.user, ownerKey, reloadRevision]);
 
   const serverResults =
     history?.ownerKey === ownerKey ? history.results : EMPTY_RESULTS;
-  const pendingResults = useMemo(
-    () => {
-      void pendingRevision;
-      return auth.user === null
-        ? EMPTY_RESULTS
-        : loadPendingAccountResults(auth.user.id);
-    },
-    [auth.user, pendingRevision],
-  );
+  const pendingResults = useMemo(() => {
+    void pendingRevision;
+    return auth.user === null
+      ? EMPTY_RESULTS
+      : loadPendingAccountResults(auth.user.id);
+  }, [auth.user, pendingRevision]);
   const hasLegacyResults =
     auth.user === null
       ? hasLegacyGuestResults()
       : hasLegacyPendingAccountResults(auth.user.id);
-  const serverIds = useMemo(
-    () => new Set(serverResults.map((result) => result.clientResultId)),
-    [serverResults],
-  );
-  const uniquePending = useMemo(
-    () =>
-      pendingResults.filter(
-        (result) => !serverIds.has(result.clientResultId),
-      ),
-    [pendingResults, serverIds],
-  );
+  const uniquePending = useMemo(() => {
+    const serverIds = new Set(
+      serverResults.map((result) => result.clientResultId),
+    );
+    return pendingResults.filter(
+      (result) => !serverIds.has(result.clientResultId),
+    );
+  }, [pendingResults, serverResults]);
   const rows = useMemo(
     () =>
       [
@@ -329,168 +166,317 @@ export function HistoryPage() {
       ),
     [serverResults, uniquePending],
   );
-  const summary = withPending(
+  const summary = addToSummary(
     history?.ownerKey === ownerKey ? history.summary : EMPTY_SUMMARY,
     uniquePending,
   );
-  const cursor = history?.ownerKey === ownerKey ? history.cursor : undefined;
-  const state =
-    auth.status === "loading" || history?.ownerKey !== ownerKey
-      ? "loading"
-      : history.state;
-  const best = summary.records.reduce<TypingResult | null>(
-    (current, record) =>
-      current === null || isBetterRecord(record.result, current)
-        ? record.result
-        : current,
-    null,
-  );
+  const state = history?.ownerKey === ownerKey ? history.state : "loading";
 
-  const retry = useCallback(() => {
-    if (cursor !== undefined) {
-      loadMore(cursor);
-      return;
-    }
+  const results = useMemo(() => rows.map(({ result }) => result), [rows]);
+  const memory = useMemo(
+    () => ({
+      days: practiceDays(ownerKey, results),
+      weak: weakKeys(ownerKey, now),
+      easier: easierKeys(ownerKey, now),
+      details: loadRunDetails(ownerKey),
+      routine: routineDone(ownerKey, now),
+    }),
+    [now, ownerKey, results],
+  );
+  const groups = useMemo(() => testGroups(results), [results]);
+  const group =
+    groups.find(({ key }) => key === groupKey) ?? groups[0] ?? null;
+
+  const retry = () => {
     setHistory(null);
     setReloadRevision((revision) => revision + 1);
-  }, [cursor, loadMore]);
+  };
+  const practice = (keys: readonly string[]) => {
+    setIntent({ type: "practice", keys });
+    void navigate("/");
+  };
+
+  if (state === "loading" && rows.length === 0) {
+    return (
+      <main className="page history-page">
+        <h1 className="sr-only">History</h1>
+        <p className="soft" role="status">
+          Loading your history…
+        </p>
+      </main>
+    );
+  }
+  if (state === "error" && rows.length === 0) {
+    return (
+      <main className="page history-page history-empty">
+        <h1>Your history is out of reach</h1>
+        <p className="lead soft" role="alert">
+          We could not load it just now. Your results are safe, and you can keep
+          typing.
+        </p>
+        <button type="button" className="button button--main" onClick={retry}>
+          try again
+        </button>
+      </main>
+    );
+  }
+  if (rows.length === 0 && memory.days.size === 0) {
+    return (
+      <main className="page history-page history-empty">
+        <h1>Take one short test. This page fills itself.</h1>
+        <p className="lead soft">
+          You will see your speed, the days you practice, and the keys that slow
+          you down. No account needed.
+        </p>
+        <div className="button-row">
+          <Link to="/" className="button button--main">
+            start typing
+          </Link>
+          <Link to="/first-steps" className="button">
+            I am new to typing
+          </Link>
+        </div>
+        <div className="keyboard-area">
+          <Keyboard next={null} />
+        </div>
+      </main>
+    );
+  }
+
+  const month = daysThisMonth(memory.days, now);
+  const minutes = minutesToday(memory.days, now);
+  const goal = prefs.goalMinutes;
+  const routineOver = memory.routine >= ROUTINE_STEPS;
+  const thocks = results.reduce(
+    (total, run) => total + run.correctAttempts + run.incorrectAttempts,
+    0,
+  );
+  const raceBest = bestAmong(
+    results,
+    recordKey({
+      mode: "time",
+      modeValue: 30,
+      punctuation: false,
+      numbers: false,
+      contentType: "words",
+      language: loadTestConfig().language,
+      wordListVersion:
+        loadTestConfig().language === "es" ? "es-v1" : "en-v1",
+      errorPolicy: "normal",
+    }),
+  );
+  const trend = group === null ? null : trendAnswer(group.runs);
 
   return (
-    <main className="history-page">
-      <h1 className="sr-only">History</h1>
-
-      {hasLegacyResults ? (
-        <p className="legacy-history-notice" role="status">
-          Earlier pre-release results remain stored in this browser, but their
-          older scoring data cannot be converted faithfully to the current
-          statistics.
-        </p>
-      ) : null}
-
-      {state === "loading" && rows.length === 0 ? (
-        <section className="empty-state" aria-live="polite">
-          <p>Loading history…</p>
+    <main className="page history-page">
+      <div className="history-top">
+        <section>
+          <h1>
+            {month === 0
+              ? "A fresh month"
+              : `${String(month)} ${month === 1 ? "day" : "days"} this month`}
+          </h1>
+          <p className="lead soft">Miss a day and nothing is lost.</p>
+          <div className="goal">
+            <div
+              className="goal-keys"
+              role="img"
+              aria-label={`${String(Math.min(minutes, goal))} of ${String(goal)} minutes done today`}
+            >
+              {Array.from({ length: goal }, (_, index) => (
+                <i key={index} className={index < minutes ? "is-done" : ""} />
+              ))}
+            </div>
+            <span>
+              <strong>
+                {minutes} of {goal} minutes
+              </strong>{" "}
+              <span className="soft">
+                {minutes >= goal ? "today. Goal reached." : "today."}
+              </span>{" "}
+              <button
+                ref={goalButtonRef}
+                type="button"
+                className="text-button"
+                aria-expanded={choosingGoal}
+                onClick={() => {
+                  setChoosingGoal(!choosingGoal);
+                }}
+              >
+                Change goal
+              </button>
+            </span>
+            {choosingGoal ? (
+              <Choice
+                label="Minutes a day"
+                value={goal}
+                options={GOAL_MINUTES.map((value) => ({
+                  value,
+                  name: `${String(value)} minutes`,
+                }))}
+                onChange={(goalMinutes) => {
+                  updatePrefs({ goalMinutes });
+                  setChoosingGoal(false);
+                  goalButtonRef.current?.focus();
+                }}
+              />
+            ) : null}
+          </div>
         </section>
-      ) : state === "error" && rows.length === 0 ? (
-        <section className="empty-state" role="alert">
-          <p>History could not be reached.</p>
-          <button type="button" onClick={() => window.location.reload()}>
-            try again
+        <section className="panel today">
+          <h2>{routineOver ? "Done for today" : "Today, about 3 minutes"}</h2>
+          <ol>
+            {ROUTINE.map((step, index) => (
+              <li key={step} className={index < memory.routine ? "is-done" : ""}>
+                <span className="step-key" aria-hidden="true">
+                  {index < memory.routine ? "✓" : index + 1}
+                </span>
+                <span>
+                  {step}
+                  {index === 1 && raceBest !== null
+                    ? `, ${String(Math.round(raceBest))} wpm`
+                    : null}
+                  {index !== 2 ? null : memory.weak.length > 0 ? (
+                    <>
+                      {" "}
+                      <MiniKeys keys={memory.weak.map(({ key }) => key)} />
+                    </>
+                  ) : (
+                    " a few tricky keys"
+                  )}
+                  {index < memory.routine ? (
+                    <span className="sr-only"> (done)</span>
+                  ) : null}
+                </span>
+              </li>
+            ))}
+          </ol>
+          <button
+            type="button"
+            className="button button--main"
+            onClick={() => {
+              setIntent({ type: "routine" });
+              void navigate("/");
+            }}
+          >
+            {routineOver
+              ? "go again"
+              : memory.routine === 0
+                ? "start"
+                : "continue"}
           </button>
         </section>
-      ) : rows.length === 0 ? (
-        <section className="empty-state">
-          <p>No saved runs yet. Finish a test and it will appear here.</p>
-          <Link to="/">start a test</Link>
-        </section>
-      ) : (
-        <>
-          <p className="history-stats">
-            <span>
-              <strong>{String(summary.totalRuns)}</strong> runs
-            </span>
-            <span>
-              <strong>{String(Math.round(summary.highestWpm))}</strong> best wpm
-            </span>
-            {best !== null ? (
-              <span>
-                <strong>{formatMode(best)}</strong> best run
-              </span>
-            ) : null}
-            <span>
-              <strong>{summary.averageAccuracy.toFixed(1)}%</strong> avg accuracy
-            </span>
-          </p>
-          {best !== null ? (
-            <PaceChart buckets={best.paceBuckets} />
-          ) : null}
-          <div className="history-table-wrap">
-            <table className="history-table">
-              <caption>
-                {auth.user === null ? "Guest" : "Account"} typing results,
-                newest first
-              </caption>
-              <thead>
-                <tr>
-                  <th scope="col">Date</th>
-                  <th scope="col">Test</th>
-                  <th scope="col">WPM</th>
-                  <th scope="col">Accuracy</th>
-                  <th scope="col">Consistency</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map(({ result, pending }) => (
-                  <tr
-                    key={result.clientResultId}
-                    className={pending ? "is-pending-result" : undefined}
-                  >
-                    <td>
-                      <span className="mobile-cell-label" aria-hidden="true">
-                        Date
-                      </span>
-                      <time dateTime={result.completedAt}>
-                        {new Intl.DateTimeFormat(undefined, {
-                          month: "short",
-                          day: "numeric",
-                          hour: "numeric",
-                          minute: "2-digit",
-                        }).format(new Date(result.completedAt))}
-                      </time>
-                      {pending ? (
-                        <span className="pending-result">sync pending</span>
-                      ) : null}
-                    </td>
-                    <td>
-                      <span className="mobile-cell-label" aria-hidden="true">
-                        Test
-                      </span>
-                      {formatMode(result)}
-                    </td>
-                    <td>
-                      <span className="mobile-cell-label" aria-hidden="true">
-                        WPM
-                      </span>
-                      {Math.round(result.wpm)}
-                    </td>
-                    <td>
-                      <span className="mobile-cell-label" aria-hidden="true">
-                        Accuracy
-                      </span>
-                      {result.accuracy.toFixed(1)}%
-                    </td>
-                    <td>
-                      <span className="mobile-cell-label" aria-hidden="true">
-                        Consistency
-                      </span>
-                      {result.consistency.toFixed(1)}%
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+        <Calendar days={memory.days} now={now} goal={goal} />
+      </div>
+
+      {group === null || trend === null ? null : (
+        <section>
+          <div className="section-top">
+            <h2>Am I getting better?</h2>
+            {groups.length > 1 ? (
+              <Choice
+                label="Test"
+                value={group.key}
+                options={groups.map(({ key, label }) => ({
+                  value: key,
+                  name: label,
+                }))}
+                onChange={setGroupKey}
+              />
+            ) : (
+              <span className="soft">{group.label}</span>
+            )}
           </div>
-          {cursor === undefined ? null : (
-            <button
-              type="button"
-              className="load-more"
-              onClick={() => loadMore(cursor)}
-              disabled={state === "loading"}
-            >
-              {state === "loading" ? "loading…" : "load earlier runs"}
-            </button>
-          )}
+          <p className="trend-text">
+            <strong>{trend.answer}</strong> {trend.rest}
+          </p>
+          <TrendKeys runs={group.runs} />
+        </section>
+      )}
+
+      {memory.weak.length === 0 ? null : (
+        <section className="missed">
+          <div className="missed-keys">
+            {memory.weak.map(({ key, missesThisWeek, slow }) => (
+              <div className="missed-key" key={key}>
+                <span
+                  className="cap"
+                  style={
+                    {
+                      "--h": `${String(Math.min(28, 9 + missesThisWeek * 3))}px`,
+                    } as CSSProperties
+                  }
+                >
+                  <b>{key}</b>
+                </span>
+                {missesThisWeek > 0
+                  ? `${String(missesThisWeek)} this week`
+                  : slow
+                    ? "slow"
+                    : "earlier"}
+              </div>
+            ))}
+          </div>
+          <div className="missed-copy">
+            <h2>Your weak keys</h2>
+            <p className="soft">
+              Slow or missed across every test. They leave this list as they get
+              easier.{" "}
+              {memory.easier.length === 0 ? null : (
+                <>
+                  <strong>{memory.easier.map(keyName).join(", ")}</strong> left
+                  this week.
+                </>
+              )}
+            </p>
+          </div>
+          <button
+            type="button"
+            className="button"
+            onClick={() => {
+              practice(memory.weak.map(({ key }) => key));
+            }}
+          >
+            practice these keys
+          </button>
+        </section>
+      )}
+
+      {rows.length === 0 ? null : (
+        <section>
+          <h2>Recent tests</h2>
+          <RecentTests
+            rows={rows}
+            details={memory.details}
+            owner={auth.user === null ? "Guest" : "Account"}
+            now={now}
+            onPractice={practice}
+          />
           {state === "error" ? (
-            <p className="history-inline-error" role="alert">
-              Server history could not be loaded. Locally queued runs remain
-              visible.{" "}
-              <button type="button" onClick={retry}>
-                try again
+            <p role="alert">
+              <strong>Your saved history could not be loaded.</strong>{" "}
+              <span className="soft">Tests from this device are shown.</span>{" "}
+              <button type="button" className="text-button" onClick={retry}>
+                Try again
               </button>
             </p>
           ) : null}
-        </>
+          <p className="soft all-time">
+            All time: {summary.totalRuns}{" "}
+            {summary.totalRuns === 1 ? "test" : "tests"},{" "}
+            {formatPractice(summary.totalPracticeMs)}, best{" "}
+            {Math.round(summary.highestWpm)} wpm. The tests above took{" "}
+            {thocks.toLocaleString("en")} thocks (that is every key you
+            pressed).
+          </p>
+        </section>
       )}
+      {hasLegacyResults ? (
+        <p className="soft" role="status">
+          Some very early results are still stored in this browser, but they
+          cannot be shown with the way speed is measured now.
+        </p>
+      ) : null}
     </main>
   );
 }

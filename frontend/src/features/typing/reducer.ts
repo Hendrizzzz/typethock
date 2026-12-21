@@ -48,6 +48,7 @@ export function createTypingState(
     startedAt: null,
     deadline: null,
     completedAt: null,
+    pausedAt: null,
     counters: EMPTY_COUNTERS,
     inputEvents: [],
     result: null,
@@ -123,6 +124,32 @@ function startIfReady(state: TypingState, now: number): TypingState {
         ? now + state.config.modeValue * 1_000
         : now + WORD_TEST_LIMIT_MS,
   };
+}
+
+/** Moves the run's clock past the time spent paused, so it never counts. */
+function resume(state: TypingState, now: number): TypingState {
+  if (state.pausedAt === null) {
+    return state;
+  }
+  const away = Math.max(0, now - state.pausedAt);
+  return {
+    ...state,
+    startedAt: state.startedAt === null ? null : state.startedAt + away,
+    deadline: state.deadline === null ? null : state.deadline + away,
+    pausedAt: null,
+  };
+}
+
+function pause(
+  original: TypingState,
+  now: number,
+  wallNow: number,
+): TypingState {
+  if (original.status !== "running" || original.pausedAt !== null) {
+    return original;
+  }
+  const state = completeIfExpired(original, now, wallNow);
+  return state.status === "completed" ? state : { ...state, pausedAt: now };
 }
 
 function complete(
@@ -207,6 +234,7 @@ function completeIfExpired(
 ): TypingState {
   if (
     state.status === "running" &&
+    state.pausedAt === null &&
     state.deadline !== null &&
     now >= state.deadline
   ) {
@@ -314,7 +342,7 @@ function insertGrapheme(
     return original;
   }
 
-  const expired = completeIfExpired(original, now, wallNow);
+  const expired = completeIfExpired(resume(original, now), now, wallNow);
   if (expired.status === "completed") {
     return expired;
   }
@@ -403,7 +431,7 @@ function backspace(
     return original;
   }
 
-  const state = completeIfExpired(original, now, wallNow);
+  const state = completeIfExpired(resume(original, now), now, wallNow);
   if (state.status === "completed") {
     return state;
   }
@@ -521,7 +549,7 @@ function deleteWordBackward(
     return original;
   }
 
-  let state = original;
+  let state = resume(original, now);
   if (state.currentInput.length === 0) {
     const previous = backspace(state, now, wallNow);
     if (previous === state) {
@@ -586,13 +614,17 @@ export function typingReducer(
         action.wallNow,
       );
     case "start":
-      return startIfReady(state, action.now);
+      return startIfReady(resume(state, action.now), action.now);
     case "backspace":
       return backspace(state, action.now, action.wallNow);
     case "deleteWordBackward":
       return deleteWordBackward(state, action.now, action.wallNow);
     case "tick":
       return completeIfExpired(state, action.now, action.wallNow);
+    case "pause":
+      return pause(state, action.now, action.wallNow);
+    case "restore":
+      return action.state;
     case "extendPrompt":
       return action.prompt.id === state.prompt.id &&
         action.prompt.words.length > state.prompt.words.length

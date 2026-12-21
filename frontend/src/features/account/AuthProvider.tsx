@@ -19,14 +19,54 @@ import {
   type AccountUser,
   type SessionSnapshot,
 } from "../../api/client";
-import { flushAccountResults } from "../../api/pendingResults";
+import {
+  flushAccountResults,
+  SERVER_REACHED_EVENT,
+} from "../../api/pendingResults";
+import { isRecord, readJson, writeJson } from "../typing/storage";
 import { AuthContext, type AuthContextValue } from "./auth-context";
 
+const ACCOUNT_KEY = "typethock.account.v1";
+/** The free server can need a few minutes to wake after a quiet spell. */
+const RETRY_MS = 20_000;
+const MAX_RETRIES = 15;
+
+/** Who was signed in here last, so a sleeping server does not sign them out. */
+function rememberedUser(): AccountUser | null {
+  const stored = readJson(ACCOUNT_KEY);
+  return isRecord(stored) &&
+    typeof stored.id === "string" &&
+    typeof stored.username === "string" &&
+    typeof stored.createdAt === "string"
+    ? {
+        id: stored.id,
+        username: stored.username,
+        createdAt: stored.createdAt,
+      }
+    : null;
+}
+
+function rememberUser(user: AccountUser | null): void {
+  if (user !== null) {
+    writeJson(ACCOUNT_KEY, user);
+    return;
+  }
+  try {
+    localStorage.removeItem(ACCOUNT_KEY);
+  } catch {
+    // Without storage there was nothing to forget.
+  }
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [status, setStatus] = useState<AuthContextValue["status"]>("loading");
-  const [user, setUser] = useState<AccountUser | null>(null);
+  // The account service can take minutes to wake. Only someone who was signed
+  // in here has a reason to wait for it; everyone else is a guest right away.
+  const [status, setStatus] = useState<AuthContextValue["status"]>(() =>
+    rememberedUser() === null ? "guest" : "loading",
+  );
+  const [user, setUser] = useState<AccountUser | null>(rememberedUser);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
-  const activeUserId = useRef<string | null>(null);
+  const activeUserId = useRef<string | null>(user?.id ?? null);
 
   const flushFor = useCallback((nextUser: AccountUser) => {
     setSyncNotice(null);
@@ -53,6 +93,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     (snapshot: SessionSnapshot) => {
       const nextUser = snapshot.authenticated ? (snapshot.user ?? null) : null;
       activeUserId.current = nextUser?.id ?? null;
+      rememberUser(nextUser);
       setUser(nextUser);
       setStatus(nextUser === null ? "guest" : "authenticated");
       if (nextUser !== null) {
@@ -63,20 +104,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const markOffline = useCallback(() => {
-    activeUserId.current = null;
-    setUser(null);
+    // Someone already signed in stays signed in: their results wait in the
+    // queue instead of quietly becoming guest results.
+    const known = rememberedUser();
+    activeUserId.current = known?.id ?? null;
+    setUser(known);
     setSyncNotice(null);
     setStatus("offline");
   }, []);
 
   const retry = useCallback(async () => {
-    setStatus("loading");
+    if (rememberedUser() !== null) setStatus("loading");
     try {
       applySession(await bootstrapSession());
     } catch {
       markOffline();
     }
   }, [applySession, markOffline]);
+  const retryRef = useRef(retry);
+  useEffect(() => {
+    retryRef.current = retry;
+  }, [retry]);
 
   useEffect(() => {
     let active = true;
@@ -98,8 +146,63 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [applySession, markOffline]);
 
   useEffect(() => {
+    if (status !== "offline") return undefined;
+    let tries = 0;
+    let stopped = false;
+    const timer = window.setInterval(() => {
+      tries += 1;
+      if (tries > MAX_RETRIES) {
+        window.clearInterval(timer);
+        return;
+      }
+      void bootstrapSession().then(
+        (snapshot) => {
+          if (!stopped) applySession(snapshot);
+        },
+        () => undefined,
+      );
+    }, RETRY_MS);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [applySession, status]);
+
+  // Another tab signed in or out. The browser has one session, so this tab
+  // must follow, or it would save one person's results to another's account.
+  useEffect(() => {
+    const followOtherTab = (event: StorageEvent) => {
+      if (event.key !== ACCOUNT_KEY && event.key !== null) return;
+      const next = rememberedUser();
+      if (next?.id === activeUserId.current) return;
+      activeUserId.current = next?.id ?? null;
+      setUser(next);
+      setStatus(next === null ? "guest" : "loading");
+      void retryRef.current();
+    };
+    window.addEventListener("storage", followOtherTab);
+    return () => {
+      window.removeEventListener("storage", followOtherTab);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (status !== "authenticated" || user === null) return undefined;
+    const flush = () => {
+      flushFor(user);
+    };
+    window.addEventListener("online", flush);
+    window.addEventListener(SERVER_REACHED_EVENT, flush);
+    return () => {
+      window.removeEventListener("online", flush);
+      window.removeEventListener(SERVER_REACHED_EVENT, flush);
+    };
+  }, [flushFor, status, user]);
+
+  useEffect(() => {
     const expireSession = () => {
       activeUserId.current = null;
+      rememberUser(null);
       setUser(null);
       setSyncNotice(null);
       setStatus("guest");
@@ -127,6 +230,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     activeUserId.current = null;
     try {
       await logoutRequest();
+      rememberUser(null);
       setUser(null);
       setSyncNotice(null);
       setStatus("guest");
@@ -147,6 +251,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     activeUserId.current = null;
     try {
       await deleteAccountRequest(password);
+      rememberUser(null);
       setUser(null);
       setSyncNotice(null);
       setStatus("guest");
