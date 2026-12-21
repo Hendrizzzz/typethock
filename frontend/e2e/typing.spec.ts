@@ -1351,7 +1351,7 @@ test.describe("guest typing", () => {
     const targets = await readPromptTargets(page);
     expect(targets.length).toBeGreaterThanOrEqual(20);
     expect(targets.every((word) => word.includes(letter))).toBe(true);
-    await input.pressSequentially(targets.join(" "), { delay: 5 });
+    await input.pressSequentially(targets.join(" "), { delay: 40 });
     await expect(page.getByText("Practice done")).toBeVisible();
     await page.getByRole("link", { name: "history" }).click();
     await expect(page.locator("tbody tr")).toHaveCount(1);
@@ -1375,7 +1375,7 @@ test.describe("guest typing", () => {
     await expect(page.locator(".results")).toBeVisible({ timeout: 40_000 });
     await page.getByRole("button", { name: "next: practice weak keys" }).click();
     const round = await readPromptTargets(page);
-    await input.pressSequentially(round.join(" "), { delay: 5 });
+    await input.pressSequentially(round.join(" "), { delay: 40 });
     await page.getByRole("link", { name: "see your day" }).click();
     await expect(
       page.getByRole("heading", { name: "Done for today" }),

@@ -553,20 +553,21 @@ export function useTypingSession(prefs: Prefs) {
     }
     persistedId.current = result.clientResultId;
     const resultId = result.clientResultId;
-    if (!isResultSaveEligible(result)) {
+    if (context.kind.type === "practice") {
+      // Practice rounds are built from hard keys, so their scores would only
+      // mislead next to ordinary tests. The practice itself still counts,
+      // and it reads as practice however short it was.
       void Promise.resolve().then(() => {
         if (persistedId.current === resultId) {
-          setSaveStatus("too-short");
+          setSaveStatus("practice");
         }
       });
       return;
     }
-    if (context.kind.type === "practice") {
-      // Practice rounds are built from hard keys, so their scores would only
-      // mislead next to ordinary tests. The practice itself still counts.
+    if (!isResultSaveEligible(result)) {
       void Promise.resolve().then(() => {
         if (persistedId.current === resultId) {
-          setSaveStatus("practice");
+          setSaveStatus("too-short");
         }
       });
       return;
